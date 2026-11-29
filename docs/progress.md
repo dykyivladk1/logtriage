@@ -33,3 +33,5 @@ No streaming, model, throughput or deployed-demo targets have been measured yet.
 Setup review also removed accidentally staged Python bytecode. Generated files remain ignored locally and in the repository.
 
 CI path fix: mypy now checks the source directory explicitly, so a clean runner does not depend on editable-install package discovery.
+
+Editable imports: the Hatch development source directory is explicit, and CI invokes pip/tools through the selected Python and checks the installed import before tests.

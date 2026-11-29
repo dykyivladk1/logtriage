@@ -47,6 +47,9 @@ dev = [
 [project.urls]
 Homepage = "https://github.com/dykyivladk1/logtriage"
 
+[tool.hatch.build]
+dev-mode-dirs = ["libs/common"]
+
 [tool.hatch.build.targets.wheel]
 packages = ["libs/common"]
 
