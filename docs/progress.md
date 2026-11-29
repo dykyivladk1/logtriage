@@ -31,3 +31,5 @@ Finish those parts of increment 2 before starting Compose and the Alembic schema
 No streaming, model, throughput or deployed-demo targets have been measured yet.
 
 Setup review also removed accidentally staged Python bytecode. Generated files remain ignored locally and in the repository.
+
+CI path fix: mypy now checks the source directory explicitly, so a clean runner does not depend on editable-install package discovery.
