@@ -1,0 +1,36 @@
+# Local development stack. Heavy services only: the app services themselves
+# run on the host for now (increment 4 adds the ingest API container).
+# `make up` / `make down`. This VM has limited RAM; full stack runs are
+# intended for CI or the owner's machine.
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: logtriage
+      POSTGRES_PASSWORD: logtriage
+      POSTGRES_DB: logtriage
+    ports:
+      - "5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U logtriage"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  jaeger:
+    image: jaegertracing/all-in-one:1.57
+    environment:
+      COLLECTOR_OTLP_ENABLED: "true"
+    ports:
+      - "16686:16686"  # UI
+      - "4318:4318"    # OTLP HTTP

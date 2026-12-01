@@ -1,11 +1,34 @@
-.PHONY: lint test check
+.PHONY: lint format types test check up down migrate compose-check
 
 lint:
 	ruff check .
 	ruff format --check .
 	mypy
 
+format:
+	ruff format .
+	ruff check --fix .
+
+types:
+	mypy
+
 test:
 	pytest
 
 check: lint test
+
+# Local stack (needs Docker on the host; CI uses service containers instead).
+up:
+	docker compose -f infra/docker-compose.yml up -d
+
+down:
+	docker compose -f infra/docker-compose.yml down
+
+# Apply migrations against whatever LOGTRIAGE_DATABASE_URL points at.
+migrate:
+	alembic upgrade head
+
+# CI helper: real Postgres validates the migration; this local target only
+# checks that the migration script imports and matches the ORM metadata.
+compose-check:
+	python -m tests.unit.test_migrations

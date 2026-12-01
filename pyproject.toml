@@ -42,6 +42,10 @@ dev = [
     "pytest-cov>=5",
     "ruff>=0.4",
     "mypy>=1.10",
+    # Schema/migration tests run in the default unit suite, so the dev extra
+    # carries the (lightweight) DB tooling; drivers stay in the `db` extra.
+    "sqlalchemy>=2.0",
+    "alembic>=1.13",
 ]
 
 [project.urls]

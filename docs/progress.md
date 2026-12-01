@@ -48,6 +48,32 @@ Status: implemented and verified locally; controller publication pending
   publication; the controller independently verified all 17 tests, lint, format
   and types. CI must be checked after publication.
 
+## 2026-12-01 — Day 3 (increment 3: Compose + Postgres schema + Alembic)
+
+Status: implemented and verified locally; CI (including real Postgres migration
+validation) pending on the new commit
+
+- `libs/common/logtriage_common/db.py`: SQLAlchemy 2.0 models for all six spec
+  tables (events, templates, predictions, incidents, feedback, llm_cache) with
+  the spec's indexes and the idempotency constraints: unique
+  `(event_id, model_version)` on predictions, composite PK
+  `(template_id, model_version)` on llm_cache, `event_id` PK on events.
+- Alembic: `alembic.ini`, `migrations/env.py` (URL from
+  `LOGTRIAGE_DATABASE_URL` via settings) and initial migration `0001`
+  (upgrade + full downgrade).
+- `infra/docker-compose.yml`: Postgres 16, Redis 7, Jaeger (OTLP enabled) with
+  healthchecks; Makefile gained `up`/`down`/`migrate` targets. Docker is not
+  available on this VM, so the compose stack itself is exercised in CI only.
+- CI: new "Validate migrations against Postgres 16" step using a Postgres
+  service container — `alembic upgrade head`, asserts all 6 tables exist, then
+  `downgrade base` + `upgrade head` again. Dev extra now includes
+  sqlalchemy/alembic so the default unit suite can check schema consistency
+  locally without drivers.
+- Tests: 28 passing (11 new: metadata table set, migration coverage per table,
+  idempotency constraints, incident index). Lint, format and strict mypy clean.
+- Not yet verified: the CI migration job itself — must be observed green on
+  the pushed commit before counting Weekend 1's schema item as done.
+
 ## Remaining work
 
 Next: increment 3 — Docker Compose (Postgres 16, Redis, Jaeger) and Alembic

@@ -1,0 +1,56 @@
+"""Schema consistency tests that need no running database.
+
+CI runs `alembic upgrade head` against a real Postgres 16 service container;
+these tests verify locally that the ORM metadata and the initial migration
+declare the same tables and that constraints enforce the documented
+idempotency rules.
+"""
+
+import re
+from pathlib import Path
+
+import pytest
+from logtriage_common.db import Base
+from sqlalchemy.schema import CreateTable
+
+MIGRATION = Path("migrations/versions/0001_initial_schema.py")
+TABLES = {"events", "templates", "predictions", "incidents", "feedback", "llm_cache"}
+
+
+def test_metadata_contains_all_spec_tables() -> None:
+    assert set(Base.metadata.tables) == TABLES
+
+
+@pytest.mark.parametrize("table", sorted(TABLES))
+def test_migration_declares_every_table(table: str) -> None:
+    text = MIGRATION.read_text()
+    assert f'op.create_table(\n        "{table}"' in text or re.search(
+        rf'op\.create_table\(\s*"{table}"', text
+    )
+
+
+def test_prediction_idempotency_constraint() -> None:
+    # At-least-once delivery: a replayed event must not create a second
+    # prediction row for the same model version.
+    ct = str(CreateTable(Base.metadata.tables["predictions"]))
+    assert "uq_predictions_event_model" in ct
+    assert "event_id" in ct and "model_version" in ct
+
+
+def test_events_primary_key_is_event_id() -> None:
+    ct = str(CreateTable(Base.metadata.tables["events"]))
+    assert "PRIMARY KEY (event_id)" in ct
+
+
+def test_llm_cache_keyed_by_template_and_model() -> None:
+    ct = str(CreateTable(Base.metadata.tables["llm_cache"]))
+    assert "PRIMARY KEY (template_id, model_version)" in ct
+
+
+def test_incident_status_index_exists() -> None:
+    names = {idx.name for idx in Base.metadata.tables["incidents"].indexes}
+    assert "ix_incidents_status_last_seen" in names
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-q"]))

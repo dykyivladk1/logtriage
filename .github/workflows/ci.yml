@@ -16,7 +16,7 @@ jobs:
           cache: pip
       - name: Install
         run: |
-          python -m pip install -e '.[dev]'
+          python -m pip install -e '.[dev,db]'
           python -c "import logtriage_common"
       - name: Lint
         run: |
@@ -25,3 +25,32 @@ jobs:
           python -m mypy
       - name: Unit tests
         run: python -m pytest
+      - name: Validate migrations against Postgres 16
+        services:
+          postgres:
+            image: postgres:16-alpine
+            env:
+              POSTGRES_USER: logtriage
+              POSTGRES_PASSWORD: logtriage
+              POSTGRES_DB: logtriage
+            ports:
+              - 5432:5432
+            options: >-
+              --health-cmd "pg_isready -U logtriage"
+              --health-interval 5s --health-timeout 3s --health-retries 10
+        env:
+          LOGTRIAGE_DATABASE_URL: postgresql+psycopg2://logtriage:logtriage@localhost:5432/logtriage
+        run: |
+          python -m alembic upgrade head
+          python -c "
+          import sqlalchemy
+          e = sqlalchemy.create_engine('$LOGTRIAGE_DATABASE_URL')
+          with e.connect() as c:
+              tables = {r[0] for r in c.execute(sqlalchemy.text(
+                  \"select tablename from pg_tables where schemaname='public'\"))}
+          missing = {'events','templates','predictions','incidents','feedback','llm_cache'} - tables
+          assert not missing, f'missing tables: {missing}'
+          print('migration OK, all 6 tables present')
+          "
+          python -m alembic downgrade base
+          python -m alembic upgrade head
