@@ -42,15 +42,6 @@ jobs:
           LOGTRIAGE_DATABASE_URL: postgresql+psycopg2://logtriage:logtriage@localhost:5432/logtriage
         run: |
           python -m alembic upgrade head
-          python -c "
-          import sqlalchemy
-          e = sqlalchemy.create_engine('$LOGTRIAGE_DATABASE_URL')
-          with e.connect() as c:
-              tables = {r[0] for r in c.execute(sqlalchemy.text(
-                  \"select tablename from pg_tables where schemaname='public'\"))}
-          missing = {'events','templates','predictions','incidents','feedback','llm_cache'} - tables
-          assert not missing, f'missing tables: {missing}'
-          print('migration OK, all 6 tables present')
-          "
+          python scripts/check_migrations.py
           python -m alembic downgrade base
           python -m alembic upgrade head

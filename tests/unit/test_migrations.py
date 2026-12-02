@@ -52,5 +52,14 @@ def test_incident_status_index_exists() -> None:
     assert "ix_incidents_status_last_seen" in names
 
 
+def test_ci_validates_migrations_with_committed_script() -> None:
+    # The migration check must live in scripts/check_migrations.py, not an
+    # inline `python -c` block: inline quoting broke CI once already.
+    wf = Path(".github/workflows/ci.yml").read_text()
+    assert "python scripts/check_migrations.py" in wf
+    # The only remaining inline python should be the trivial import smoke test.
+    assert wf.count("python -c") == 1
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
