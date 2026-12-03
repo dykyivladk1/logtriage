@@ -76,6 +76,26 @@ validation) pending on the new commit
 
 ## Remaining work
 
+## 2026-12-03 — Day 5 (CI regression fix, closing increment 3)
+
+Status: fixed locally; CI on the new commit pending observation
+
+- The 2026-12-02 push failed CI with **zero jobs executed**. Root cause: the
+  Postgres `services:` block was nested inside `steps:` — GitHub Actions only
+  accepts service containers at the job level, so the workflow file failed to
+  parse. Local unit/lint/format/types were all green, confirming the workflow
+  was the only broken part.
+- Fix: moved `services:` and `LOGTRIAGE_DATABASE_URL` to the job level of
+  `ci.yml`; the migration-validation step keeps the committed
+  `scripts/check_migrations.py` (no inline `python -c` for the check).
+- Added a unit-test regression guard asserting `services:` sits between the
+  `test:` job and `steps:` in the workflow (would have caught this failure).
+- Local verification before push: 30 unit tests pass, `ruff check`,
+  `ruff format --check`, strict `mypy` clean. CI on the fixed commit must be
+  observed green (including the real Postgres migration job) before counting
+  increment 3 done and starting increment 4 (ingest API).
+
+
 Next: increment 3 — Docker Compose (Postgres 16, Redis, Jaeger) and Alembic
 schema for events/templates/predictions/incidents/feedback/llm_cache with
 indexes, migrations validated in CI. No streaming, model, throughput or

@@ -61,5 +61,17 @@ def test_ci_validates_migrations_with_committed_script() -> None:
     assert wf.count("python -c") == 1
 
 
+def test_ci_service_container_is_job_level() -> None:
+    # Regression guard: GitHub Actions only accepts `services:` at the job
+    # level. Nesting it inside `steps:` made the workflow fail to parse, so
+    # CI ran zero jobs (observed on 2026-12-02).
+    wf = Path(".github/workflows/ci.yml").read_text()
+    lines = wf.splitlines()
+    job_idx = next(i for i, line in enumerate(lines) if line.strip() == "test:")
+    steps_idx = next(i for i, line in enumerate(lines) if line.strip() == "steps:")
+    svc_idx = next(i for i, line in enumerate(lines) if line.strip() == "services:")
+    assert job_idx < svc_idx < steps_idx
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))

@@ -8,6 +8,20 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: logtriage
+          POSTGRES_PASSWORD: logtriage
+          POSTGRES_DB: logtriage
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U logtriage"
+          --health-interval 5s --health-timeout 3s --health-retries 10
+    env:
+      LOGTRIAGE_DATABASE_URL: postgresql+psycopg2://logtriage:logtriage@localhost:5432/logtriage
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -26,20 +40,6 @@ jobs:
       - name: Unit tests
         run: python -m pytest
       - name: Validate migrations against Postgres 16
-        services:
-          postgres:
-            image: postgres:16-alpine
-            env:
-              POSTGRES_USER: logtriage
-              POSTGRES_PASSWORD: logtriage
-              POSTGRES_DB: logtriage
-            ports:
-              - 5432:5432
-            options: >-
-              --health-cmd "pg_isready -U logtriage"
-              --health-interval 5s --health-timeout 3s --health-retries 10
-        env:
-          LOGTRIAGE_DATABASE_URL: postgresql+psycopg2://logtriage:logtriage@localhost:5432/logtriage
         run: |
           python -m alembic upgrade head
           python scripts/check_migrations.py
