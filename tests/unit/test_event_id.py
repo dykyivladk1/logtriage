@@ -1,6 +1,7 @@
 """Tests for the canonical event identity, including whitespace stability."""
 
 import pytest
+
 from logtriage_common.identity import (
     DOMAIN_SEP,
     compute_event_id,

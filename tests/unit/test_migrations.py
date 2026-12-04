@@ -10,8 +10,9 @@ import re
 from pathlib import Path
 
 import pytest
-from logtriage_common.db import Base
 from sqlalchemy.schema import CreateTable
+
+from logtriage_common.db import Base
 
 MIGRATION = Path("migrations/versions/0001_initial_schema.py")
 TABLES = {"events", "templates", "predictions", "incidents", "feedback", "llm_cache"}

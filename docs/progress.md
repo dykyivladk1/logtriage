@@ -76,6 +76,32 @@ validation) pending on the new commit
 
 ## Remaining work
 
+## 2026-12-04 — Day 6 (increment 4: ingest-api)
+
+Status: implemented and verified locally; CI on the new commit pending
+observation
+
+- CI confirmed green on commit 8379142 (including the real Postgres 16
+  migration job), closing increment 3.
+- New `services/ingest_api` FastAPI app: `POST /v1/logs` with static
+  `X-API-Key` auth, batches capped at 500 (`422` on violation), per-line
+  validation via `split_batch` with exact rejected indices/reasons, canonical
+  event ids, and pipelined XADD into `logs.raw`. Backpressure returns `429`
+  with `Retry-After` when XLEN exceeds the limit; Redis failure returns `503`
+  so producers retry instead of assuming success. `GET /healthz` liveness.
+- New `RawStreamPublisher` shared enqueue path; duplicate lines are enqueued
+  with identical event ids (dedup stays with the DB, per ADR 2 plan).
+- Dependency notes: FastAPI pinned `<0.130` because newer versions ship
+  native OTel telemetry that conflicts with opentelemetry-api 1.46 in the test
+  suite (`get_logger` signature mismatch); fastapi/httpx/redis added to the
+  dev extra so unit tests run without the `web` extra. One real behavior fix
+  surfaced by tests: `validate_raw_line` now rejects whitespace-only lines.
+- Tests: 42 passing (12 new ingest-API tests with a fake Redis: auth, batch
+  limits, malformed-line isolation, duplicate event ids, backpressure 429 +
+  Retry-After header on the error response, Redis outage 503). Lint, format,
+  strict mypy clean. CI must be observed green before increment 5
+  (consumer abstraction / durable hand-off).
+
 ## 2026-12-03 — Day 5 (CI regression fix, closing increment 3)
 
 Status: fixed locally; CI on the new commit pending observation
@@ -96,10 +122,9 @@ Status: fixed locally; CI on the new commit pending observation
   increment 3 done and starting increment 4 (ingest API).
 
 
-Next: increment 3 — Docker Compose (Postgres 16, Redis, Jaeger) and Alembic
-schema for events/templates/predictions/incidents/feedback/llm_cache with
-indexes, migrations validated in CI. No streaming, model, throughput or
-deployed-demo targets have been measured yet.
+Next: increment 5 — Redis Streams consumer abstraction (groups, ack
+boundaries, trace-context carriage) and a durable DB-to-stream hand-off. No
+streaming, model, throughput or deployed-demo targets have been measured yet.
 
 Setup review also removed accidentally staged Python bytecode. Generated files remain ignored locally and in the repository.
 

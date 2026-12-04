@@ -1,6 +1,8 @@
 """Tests for the ingest schemas and batch validation behavior."""
 
 import pytest
+from pydantic import ValidationError
+
 from logtriage_common.schemas import (
     MAX_BATCH_LINES,
     LogBatchInput,
@@ -8,7 +10,6 @@ from logtriage_common.schemas import (
     split_batch,
 )
 from logtriage_common.settings import CommonSettings
-from pydantic import ValidationError
 
 
 def _line(

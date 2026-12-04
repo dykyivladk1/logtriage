@@ -45,7 +45,7 @@ def validate_device_id(device_id: str) -> str:
 
 
 def validate_raw_line(raw: str) -> str:
-    if raw is None or raw == "":
+    if raw is None or not raw.strip():
         raise ValueError("raw line is required")
     if "\x00" in raw or any(ord(c) < 32 and c not in "\t\n\r" for c in raw):
         raise ValueError("raw line contains control characters")
