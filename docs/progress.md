@@ -2,10 +2,25 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-05 — Day 7 (increment 6 fix: CI migration regression)
+
+Status: fix pushed; Postgres migration validation rerun pending on the new
+commit
+
+- CI on commit a35ae38 failed only at "Validate migrations against Postgres 16".
+  Root cause: migration 0001's `downgrade()` dropped the `outbox` table and its
+  index, which are created by migration 0002 — so `alembic downgrade base`
+  after `upgrade head` failed. The outbox drop already lives (correctly) in
+  0002; removed the duplicated lines from 0001.
+- Local checks: 55 unit tests, ruff check/format, strict mypy all green. The
+  Postgres migration step runs only in CI; it must be observed green on the new
+  commit before counting this fix done and resuming plan step 7 (simulator +
+  ADRs 1/2).
+
+
 ## 2026-12-05 — Day 7 (increment 5: stream consumer + transactional outbox)
 
-Status: implemented and verified locally; CI on the new commit pending
-observation
+Status: implemented locally; CI on a35ae38 failed, see fix above
 
 - CI confirmed green on commit 6f51ad3 (lint, unit tests, Postgres 16 migration
   validation), closing increment 4.

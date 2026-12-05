@@ -119,8 +119,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_index("ix_outbox_pending", table_name="outbox")
-    op.drop_table("outbox")
     op.drop_table("llm_cache")
     op.drop_table("feedback")
     op.drop_table("incidents")

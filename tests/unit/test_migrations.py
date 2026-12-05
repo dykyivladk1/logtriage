@@ -84,5 +84,16 @@ def test_ci_service_container_is_job_level() -> None:
     assert job_idx < svc_idx < steps_idx
 
 
+def test_migration_0001_downgrade_only_drops_0001_objects() -> None:
+    # Regression guard (CI failure on 2026-12-05): 0001's downgrade tried to
+    # drop the outbox table/index created by 0002, breaking
+    # `alembic downgrade base` after `upgrade head`. Each migration's
+    # downgrade must only remove objects its own upgrade created.
+    down = MIGRATION.read_text()
+    up = MIGRATION_OUTBOX.read_text()
+    assert "outbox" not in down.split("def downgrade")[1]
+    assert 'op.drop_table("outbox")' in up.split("def downgrade")[1]
+
+
 if __name__ == "__main__":
     raise SystemExit(pytest.main([__file__, "-q"]))
