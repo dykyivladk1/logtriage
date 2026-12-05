@@ -13,6 +13,7 @@ migration mirrors. Idempotency rules live in the constraints:
 
 from datetime import datetime
 
+import sqlalchemy as sa
 from sqlalchemy import (
     BigInteger,
     DateTime,
@@ -132,3 +133,42 @@ class LlmCache(Base):
     label: Mapped[str] = mapped_column(String(128), nullable=False)
     confidence: Mapped[float] = mapped_column(Numeric(6, 5), nullable=False)
     reason: Mapped[str | None] = mapped_column(Text)
+
+
+class Outbox(Base):
+    """Transactional outbox: rows written inside the same DB transaction as
+    the worker's results, then relayed to a Redis stream.
+
+    A worker crash between "Postgres committed" and "XADD" would otherwise
+    lose the downstream message (ack-after-commit alone is not enough for
+    DB-to-stream hand-off). The relay scans unrelayed rows in primary-key
+    order, publishes them, then marks them relayed; a crash before the mark
+    replays the row, which is safe because consumers dedupe on event_id
+    (at-least-once + idempotency).
+    """
+
+    __tablename__ = "outbox"
+
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
+    stream: Mapped[str] = mapped_column(String(128), nullable=False)
+    # JSONB on Postgres; the sqlite variant exists only so unit tests can run
+    # the relay logic without a live Postgres.
+    payload: Mapped[dict[str, object]] = mapped_column(
+        JSONB().with_variant(sa.JSON(), "sqlite"), nullable=False
+    )
+    relayed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, server_default=func.now()
+    )
+
+    __table_args__ = (
+        Index(
+            "ix_outbox_pending",
+            "id",
+            postgresql_where=sa.text("relayed_at IS NULL"),
+        ),
+    )

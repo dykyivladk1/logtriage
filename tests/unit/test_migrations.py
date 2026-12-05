@@ -15,7 +15,16 @@ from sqlalchemy.schema import CreateTable
 from logtriage_common.db import Base
 
 MIGRATION = Path("migrations/versions/0001_initial_schema.py")
-TABLES = {"events", "templates", "predictions", "incidents", "feedback", "llm_cache"}
+MIGRATION_OUTBOX = Path("migrations/versions/0002_outbox.py")
+TABLES = {
+    "events",
+    "templates",
+    "predictions",
+    "incidents",
+    "feedback",
+    "llm_cache",
+    "outbox",
+}
 
 
 def test_metadata_contains_all_spec_tables() -> None:
@@ -24,10 +33,11 @@ def test_metadata_contains_all_spec_tables() -> None:
 
 @pytest.mark.parametrize("table", sorted(TABLES))
 def test_migration_declares_every_table(table: str) -> None:
-    text = MIGRATION.read_text()
-    assert f'op.create_table(\n        "{table}"' in text or re.search(
-        rf'op\.create_table\(\s*"{table}"', text
-    )
+    for path in (MIGRATION, MIGRATION_OUTBOX):
+        text = path.read_text()
+        if re.search(rf'op\.create_table\(\s*"{table}"', text):
+            return
+    raise AssertionError(f"table {table} not created by any migration")
 
 
 def test_prediction_idempotency_constraint() -> None:

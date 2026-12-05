@@ -53,8 +53,9 @@ dev = [
     "httpx>=0.27",
     # Schema/migration tests run in the default unit suite, so the dev extra
     # carries the (lightweight) DB tooling.
-    "sqlalchemy>=2.0",
+    "sqlalchemy[asyncio]>=2.0",
     "alembic>=1.13",
+    "aiosqlite>=0.20",
 ]
 
 [project.urls]

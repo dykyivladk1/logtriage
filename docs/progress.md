@@ -2,6 +2,41 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-05 — Day 7 (increment 5: stream consumer + transactional outbox)
+
+Status: implemented and verified locally; CI on the new commit pending
+observation
+
+- CI confirmed green on commit 6f51ad3 (lint, unit tests, Postgres 16 migration
+  validation), closing increment 4.
+- `libs/common/logtriage_common/streaming.py`: `StreamConsumer` over Redis
+  consumer groups — idempotent `ensure_group` (BUSYGROUP-safe), batched
+  `XREADGROUP` reads, ack strictly after the caller's handler (which commits
+  its own Postgres transaction) succeeds, `XAUTOCLAIM` recovery of stale
+  pending messages, and DLQ routing after `max_attempts` failures with the
+  original payload, `_attempts` and `_error` fields. Attempt counters are
+  in-memory per consumer; retries flow through claim-after-idle, matching how
+  a crashed worker's pending entries are recovered.
+- `libs/common/logtriage_common/outbox.py` + `outbox` table (migration `0002`
+  with partial index on unrelayed rows): transactional outbox for the
+  DB→stream hand-off. Workers write outbox rows inside their result
+  transaction; the relay publishes pending rows in id order, then marks them.
+  Crash windows: uncommitted = nothing published; published-before-mark =
+  replay, which is safe because consumers dedupe on event_id. This is the
+  durable hand-off the at-least-once design requires; ack-after-commit alone
+  does not cover the DB-to-stream boundary.
+- Dev extra now includes `sqlalchemy[asyncio]`, `aiosqlite` and `greenlet` so
+  the relay runs against in-memory sqlite in unit tests.
+- Tests: 55 passing (13 new). Streaming: ack-after-commit ordering (message
+  still pending inside the handler), failure keeps messages pending across
+  claims, DLQ entry content after 5 attempts, claim + reprocess of stale
+  messages, empty reads, read-failure propagation. Outbox: ordered publish,
+  no double publish after relay, batching, rollback publishes nothing, and an
+  explicit test documenting the publish-before-mark replay window.
+- Lint, format, strict mypy clean. CI must be observed green before
+  increment 6 (parser worker with Drain3).
+
+
 ## 2026-11-29 — Day 1 (increment 1: repository skeleton)
 
 Status: done (agent run)
