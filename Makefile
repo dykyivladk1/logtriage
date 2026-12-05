@@ -1,4 +1,4 @@
-.PHONY: lint format types test check up down migrate compose-check
+.PHONY: lint format types test check up down migrate compose-check replay-acceptance
 
 lint:
 	ruff check .
@@ -32,3 +32,8 @@ migrate:
 # checks that the migration script imports and matches the ORM metadata.
 compose-check:
 	python -m tests.unit.test_migrations
+
+# Weekend-1 simulator acceptance (deterministic part): replay preparation
+# twice, assert identical output and exactly one event id per distinct line.
+replay-acceptance:
+	python scripts/replay_acceptance.py

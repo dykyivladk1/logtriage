@@ -2,6 +2,43 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-05 — Day 7 (increment 6: simulator + ADRs 1 & 2)
+
+Status: implemented locally; CI pending observation on the new commit
+
+- CI confirmed green on commit 5f823f5 (lint, unit tests, Postgres 16 migration
+  validation), closing increment 5 and the migration fix.
+- `simulator/replay.py`: replays a BGL-format log file against
+  `POST /v1/logs` at `--rate` lines per second (absolute schedule, catches up
+  instead of drifting; `--burst` skips pacing). Deterministic injection — a
+  seeded arithmetic progression, not `random` — adds ~5% duplicates (verbatim
+  re-send ⇒ same event_id) and ~1% malformed lines (invalid timestamp ⇒
+  rejected per-line at ingest). Source batch size is 460 so injected lines
+  never exceed the API's 500-line cap (a whole-batch 422 would otherwise break
+  the acceptance check). BGL epoch timestamps are normalized to ISO-8601 UTC;
+  labels are NOT stripped here — that is the ml loader's job (step 8 rule).
+  `--dry-run` reports injection counts without HTTP.
+- `scripts/replay_acceptance.py` + `make replay-acceptance` + a CI step:
+  generates a 2,000-line BGL-shaped sample, runs batch preparation twice,
+  asserts byte-identical output and exactly one canonical event id per
+  distinct source line (duplicates collapse, malformed lines rejected). This
+  is the deterministic part of the Weekend-1 acceptance criterion; the full
+  DB-level check (exactly 2,000 events after double replay) needs the parser
+  worker and stays an integration test — not claimed as measured.
+- Tests: 72 passing (16 new). Injection determinism/seed sensitivity, duplicate
+  verbatim-copy property, malformed timestamp, rate counts at 5%/1% on 1,000
+  lines, batch cap vs API limit, node→device mapping, pacing math, HTTP batch
+  posting with API key via a stubbed transport, dry-run counts. Coverage notes:
+  `send_batch` error paths (non-202, transport errors) are exercised via the
+  stub; the retry/error counters are asserted for the happy path.
+- ADRs written: `docs/adr/0001-redis-streams.md` (options, switching point at
+  ~10k lines/s, AOF persistence requirement) and
+  `docs/adr/0002-at-least-once-idempotency.md` (ack-after-commit, outbox
+  hand-off, per-table idempotency keys, LLM cache caveat).
+- mypy strict now covers `simulator/` (11 files). Lint, format, types, unit
+  tests all green locally. Weekend-1 remaining after this: parser-worker with
+  Drain3 (plan step 6) then the full double-replay acceptance.
+
 ## 2026-12-05 — Day 7 (increment 6 fix: CI migration regression)
 
 Status: fix pushed; Postgres migration validation rerun pending on the new

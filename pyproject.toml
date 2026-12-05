@@ -62,8 +62,8 @@ dev = [
 Homepage = "https://github.com/dykyivladk1/logtriage"
 
 [tool.hatch.build]
-# Root dir on sys.path so `services.*` and `tests.*` import directly from the
-# monorepo checkout (editable/dev installs).
+# Root dir on sys.path so `services.*`, `tests.*` and `simulator.*` import
+# directly from the monorepo checkout (editable/dev installs).
 dev-mode-dirs = ["libs/common", "."]
 
 [tool.hatch.build.targets.wheel]
@@ -86,10 +86,14 @@ ignore = ["E501", "B008"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
-files = ["libs/common/logtriage_common", "services/ingest_api"]
+files = [
+    "libs/common/logtriage_common",
+    "services/ingest_api",
+    "simulator",
+]
 
 [[tool.mypy.overrides]]
-module = ["pydantic_settings.*", "fastapi.*"]
+module = ["pydantic_settings.*", "fastapi.*", "httpx.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

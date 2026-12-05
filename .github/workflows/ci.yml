@@ -39,6 +39,8 @@ jobs:
           python -m mypy
       - name: Unit tests
         run: python -m pytest
+      - name: Replay simulator acceptance (deterministic injection)
+        run: python scripts/replay_acceptance.py
       - name: Validate migrations against Postgres 16
         run: |
           python -m alembic upgrade head
