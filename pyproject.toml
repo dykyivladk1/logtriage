@@ -53,6 +53,9 @@ dev = [
     "httpx>=0.27",
     # Schema/migration tests run in the default unit suite, so the dev extra
     # carries the (lightweight) DB tooling.
+    # Drain3 template mining (pure algorithm, no model download) used by the
+    # parser worker; rides with dev so unit tests cover parser behavior.
+    "drain3>=0.9",
     "sqlalchemy[asyncio]>=2.0",
     "alembic>=1.13",
     "aiosqlite>=0.20",
@@ -86,14 +89,17 @@ ignore = ["E501", "B008"]
 [tool.mypy]
 python_version = "3.12"
 strict = true
+explicit_package_bases = true
+mypy_path = "libs/common"
 files = [
     "libs/common/logtriage_common",
     "services/ingest_api",
+    "services/parser_worker",
     "simulator",
 ]
 
 [[tool.mypy.overrides]]
-module = ["pydantic_settings.*", "fastapi.*", "httpx.*"]
+module = ["pydantic_settings.*", "fastapi.*", "httpx.*", "drain3.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

@@ -2,6 +2,42 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-06 — Day 8 (increment 7: Drain3 parser worker)
+
+Status: implemented locally; CI on the new commit pending observation
+
+- CI confirmed green on commit d757485 (lint, unit tests, replay-acceptance,
+  Postgres 16 migration validation), closing increment 6.
+- `services/parser_worker/parser.py`: Drain3 template mining. drain3 0.9.11
+  does NOT mask numbers by default, so digit-bearing tokens are masked to
+  `<*>` BEFORE mining — a fresh cluster's stored pattern is then deterministic
+  and independent of insertion order (no "first line wins" artifacts across
+  workers). Template id = SHA-256 of the pattern text, so any worker instance
+  maps the same template to the same row. `extract_params` aligns masked raw
+  tokens against pattern slots and returns nothing on token-count drift (a
+  wrong param value is worse than no params).
+- `services/parser_worker/worker.py`: `persist_batch` writes events (INSERT ...
+  ON CONFLICT DO NOTHING on event_id), upserts templates bumping `count` only
+  for newly inserted events, and adds outbox rows to `logs.parsed` — all in one
+  transaction; the worker acks only after commit. Malformed stream payloads
+  (missing event_id/raw/device_id/ts) raise so the message dead-letters instead
+  of looping. `run_worker`: consumer-group loop with SIGTERM/SIGINT graceful
+  shutdown (finishes the current batch, then exits).
+- Dialect note: `ON CONFLICT DO NOTHING/UPDATE` is dialect-specific; the
+  postgresql and sqlite insert constructs are selected from the session bind so
+  unit tests run on in-memory sqlite with identical semantics.
+- Tests: 85 passing (13 new). Parser: same line ⇒ same template id, SHA-256 id
+  derivation, different messages ⇒ different templates, param extraction and
+  slot alignment, no-guess on token drift, 50 heartbeat lines collapse to one
+  template. Worker persistence (sqlite): double replay leaves exactly 2 unique
+  events with counts not doubled and only ONE outbox payload per event,
+  same-batch duplicate event ids count once, missing-field poison raises,
+  outbox payloads carry parsed fields. This pins the DB-level Weekend-1
+  acceptance behavior in unit form; the full 2,000-line double-replay against
+  Postgres stays an integration-test item (not claimed as measured).
+- mypy strict now covers `services/parser_worker` with `explicit_package_bases`
+  + `mypy_path=libs/common`. Lint, format, types, unit tests all green locally.
+
 ## 2026-12-05 — Day 7 (increment 6: simulator + ADRs 1 & 2)
 
 Status: implemented locally; CI pending observation on the new commit
