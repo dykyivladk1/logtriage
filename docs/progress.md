@@ -2,6 +2,44 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-07 — Day 9 (increment 9: time split, leakage report, golden set)
+
+Status: implemented locally; CI on the new commit pending observation
+
+- CI confirmed green on commit 8baf1af (lint, unit tests, replay-acceptance,
+  Postgres 16 migration validation), closing increment 8.
+- `ml/templates.py`: template extraction for leakage analysis — numbers, hex
+  words, quoted/angle-bracketed values and key=value pairs are masked to
+  `<*>`, applied repeatedly until stable so overlapping patterns (e.g. a
+  decimal inside key=value) fully normalize. Deterministic; used only for
+  template identity across splits, not as a model feature.
+- `ml/splits.py`:
+  - `time_split`: indices sorted by `(timestamp_epoch, input order)`, first
+    70% train, next 15% val, last 15% test. Stable sort on ties makes the
+    split deterministic for the same input; empty input raises.
+  - `leakage_report`: counts test lines and distinct templates whose template
+    also appears in train — the numbers that the eval report must carry
+    (metrics on unseen templates reported separately, per plan step 15/16).
+  - `select_golden_set`: stratified-by-class sample of the TEST split only,
+    fixed seed 42, largest-remainder proportional allocation so the total is
+    exactly the requested size; deterministic and reproducible.
+- `ml/select_golden.py` CLI: writes `data/golden.json` with row fields,
+  source-file SHA-256 (provenance), seed, size and `"reviewed": false`.
+  No script can flip `reviewed`; that is the owner's manual step.
+- `docs/golden-set-review.md`: manual-review checklist. It states explicitly
+  that NO human has reviewed the golden set yet and no result may be called
+  "hand-checked" until the checklist is completed and dated by the owner —
+  per the rule against falsely claiming 300 hand-checked lines.
+- Tests: 119 passing (16 new). Template normalization/idempotency, split
+  proportions (700/150/150 on 1,000), out-of-order input still splits by
+  time, tie determinism, disjoint coverage, empty input, leakage seen/unseen
+  counting including shared-template detection via normalization, golden-set
+  size, test-only membership, determinism, proportional stratification
+  (80–95/100 normal on a 9:1 mix), too-large size rejection; CLI payload
+  contents, provenance hash, reproducibility, unparseable-file error.
+- Lint, format, strict mypy all green locally. CI on this commit must be
+  observed before increment 10 (TF-IDF baseline).
+
 ## 2026-12-07 — Day 9 (increment 8: BGL loader + class mapping)
 
 Status: implemented locally; CI on the new commit pending observation
