@@ -2,6 +2,39 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-07 — Day 9 (increment 8: BGL loader + class mapping)
+
+Status: implemented locally; CI on the new commit pending observation
+
+- CI confirmed green on commit 79a1c8c (lint, unit tests, replay-acceptance,
+  Postgres 16 migration validation), closing increment 7.
+- `ml/bgl.py`: BGL line parser. The leading alert category ("-" = normal) and
+  the alert-kind field are captured as the LABEL and excluded from `text`,
+  which is the feature string every model will see — the no-label-leakage rule
+  is enforced at the load boundary, not trusted to downstream stages. Node id
+  maps to `device-<node>` (device framing). Unparseable lines return None
+  rather than guessing; lowercase tokens are not treated as alert categories.
+  No real Loghub data is committed; tests use synthetic BGL-shaped fixtures.
+- `ml/classes.py`: top-K alert categories by count kept as-is, the rest merged
+  into `other_alert`, `normal` always kept. Tie-break is alphabetical so two
+  runs produce identical classes. `save/load_class_map` round-trip
+  `ml/classes.json` (classes, raw->final mapping, raw counts, top_k);
+  `apply_class_map` maps unseen labels to `other_alert` defensively.
+- `ml/prepare_data.py` CLI: parse a BGL file, build the class map, write
+  `classes.json` + `manifest.json` with source name, SHA-256 of the source
+  file (provenance), class list, raw and final counts. No split, leakage or
+  golden-set logic here — that is increment 9 (time-based split, leakage
+  report, golden set + manual-review checklist).
+- Tests: 103 passing (18 new). Parser: label resolution, label/kind/node
+  stripped from feature text, device mapping, unparseable lines, lowercase
+  tokens, file roundtrip with blank/garbage lines skipped. Class map: top-K
+  merge, deterministic tie-break, normal never merges, save/load round-trip,
+  unknown label fallback, parametrized mapping. CLI: classes.json +
+  manifest content (sha256 length, counts consistency, normal label), empty
+  input errors, output directory created.
+- mypy strict extended to `ml/`. Lint, format, types, unit tests all green
+  locally; CI on this commit must be observed before increment 9.
+
 ## 2026-12-06 — Day 8 (increment 7: Drain3 parser worker)
 
 Status: implemented locally; CI on the new commit pending observation

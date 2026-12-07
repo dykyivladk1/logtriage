@@ -77,7 +77,7 @@ line-length = 88
 target-version = "py312"
 
 [tool.ruff.lint.isort]
-known-first-party = ["logtriage_common", "services", "tests"]
+known-first-party = ["logtriage_common", "ml", "services", "tests"]
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "C4", "UP", "SIM"]
@@ -95,6 +95,7 @@ files = [
     "libs/common/logtriage_common",
     "services/ingest_api",
     "services/parser_worker",
+    "ml",
     "simulator",
 ]
 
