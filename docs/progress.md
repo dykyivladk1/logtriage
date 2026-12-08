@@ -2,6 +2,47 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-08 — Day 10 (increment 10: stage-1 baseline model)
+
+Status: implemented locally; CI on the new commit pending observation
+
+- CI confirmed green on commit 8a14cb5 (lint, unit tests, replay-acceptance,
+  Postgres 16 migration validation), closing increment 9.
+- `ml/baseline.py`: stage-1 baseline — TF-IDF word (1–2) + char_wb (2–5)
+  FeatureUnion → LogisticRegression(class_weight="balanced"), wrapped in
+  CalibratedClassifierCV with a PredefinedSplit: train rows marked -1, all
+  validation rows fold 0, `ensemble=True`. This keeps exactly ONE fitted
+  estimator, fit on train rows only, with probabilities calibrated on the
+  later-in-time validation rows — random CV folds or `ensemble=False` (which
+  refits on ALL rows) would leak validation/future data into the model.
+  Features come solely from `BglRecord.text`, which the BGL loader builds
+  AFTER the label/kind fields, so the label cannot enter the feature space.
+- `ml/train_baseline.py` CLI: parse BGL file, time split, fit, save artifact
+  + `baseline-<version>.json` metadata + `baseline-current.json` pointer.
+  Test rows are never touched by this command — no test-based tuning path.
+- Model versioning: model_version = SHA-256 of artifact bytes + class list +
+  split sizes + vectorizer params (first 16 hex chars); deterministic for the
+  same data/params, changes when data changes (tested).
+- Val metrics recorded at train time only (accuracy, macro-F1, per-class
+  P/R/F1, p50/p95 single-line predict latency). Test evaluation is deferred
+  to the eval command (plan step 15), so the numbers reported later are
+  measured once against the held-out set.
+- `scikit-learn` + `joblib` moved into the dev extra so the default unit suite
+  covers the baseline (heavy deps — sentence-transformers, qdrant, openai —
+  stay in the `ml` extra, not installed here).
+- Tests: 128 passing (9 new). Feature text is label-free identity, predict
+  proba shape/normalization, perfect val accuracy/macro-F1 on a separable
+  synthetic set, per-class metrics and latency fields, exactly one inner
+  estimator fit on train rows, deterministic model_version, version changes
+  when train data changes, save/load round-trip reproduces predictions and
+  metadata, rejection of empty splits, length mismatch and labels outside the
+  class list.
+- Lint, format, strict mypy (sklearn/joblib added to the
+  ignore-missing-imports override; sklearn is not stubbed) all green locally.
+  CI on this commit must be observed before the next increment (plan step 11:
+  Qdrant kNN embedding stage — heavy model download must happen in CI, not on
+  this VM).
+
 ## 2026-12-07 — Day 9 (increment 9: time split, leakage report, golden set)
 
 Status: implemented locally; CI on the new commit pending observation
