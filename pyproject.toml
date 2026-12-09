@@ -104,7 +104,7 @@ files = [
 ]
 
 [[tool.mypy.overrides]]
-module = ["pydantic_settings.*", "fastapi.*", "httpx.*", "drain3.*", "joblib.*", "sklearn.*", "sentence_transformers.*", "qdrant_client.*"]
+module = ["pydantic_settings.*", "fastapi.*", "httpx.*", "drain3.*", "joblib.*", "sklearn.*", "sentence_transformers.*", "qdrant_client.*", "openai.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

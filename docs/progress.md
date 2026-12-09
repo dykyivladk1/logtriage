@@ -2,6 +2,43 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-09 — Day 11 (increment 12: stage-3 LLM adapter)
+
+Status: implemented locally; CI on the new commit pending observation
+
+- CI confirmed green on commit dd79c4c (lint, unit tests, replay-acceptance,
+  Postgres 16 migration validation), closing increment 11 (stage-2 embeddings:
+  `ml/embeddings.py` kNN over train-only labelled rows, `ml/build_index.py`
+  artifact + optional Qdrant upload; MiniLM download deferred to CI/provisioned
+  environments).
+- `ml/llm.py`: stage-3 LLM adapter for any OpenAI-compatible provider — Z.ai
+  by default (`base_url`/`model`/`api_key` from `LOGTRIAGE_LLM_*` env; no
+  OpenAI key). The `openai` dependency is imported lazily; unit tests run
+  without it and without network, using a scripted `Transport` stub.
+  - Verdict output validated with Pydantic (`label`, `confidence` 0-1,
+    `reason`); a hallucinated label outside the class list is a failure and
+    never reaches the pipeline.
+  - Retry design: transport errors (timeout, connection, missing key) retry
+    up to 2 times (10 s timeout), then fall back to the stage-1 label with
+    `low_confidence=True`. Invalid *output* (bad JSON, wrong label) is
+    terminal and not retried — the same prompt would return the same answer,
+    so retrying only spends money.
+  - Circuit breaker: N consecutive failed classify calls open stage 3 for a
+    cooldown (default 5 failures / 60 s); after cooldown one probe call is
+    allowed and failure re-opens. When open, zero LLM calls happen and the
+    caller gets the deterministic stage-1 fallback immediately.
+  - Prompt carries candidate labels and stage-2 kNN neighbours as few-shot
+    examples; missing api_key degrades to fallback rather than raising.
+- Tests: 151 passing (13 new). Schema bounds, success path with prompt
+  content, neighbour few-shot, transport-retry-then-success, terminal invalid
+  output (1 call, no paid retry), hallucinated label fallback, retry
+  exhaustion, breaker open (0 calls) / half-open after cooldown / re-open on
+  probe failure / close on success, missing api_key fallback, default
+  settings point at the Z.ai-compatible endpoint with 10 s timeout and 2
+  retries.
+- Lint, format, strict mypy all green locally. Next: plan step 13 (template
+  cache + daily budget accounting), then the cascade worker (step 14).
+
 ## 2026-12-08 — Day 10 (increment 10: stage-1 baseline model)
 
 Status: implemented locally; CI on the new commit pending observation
