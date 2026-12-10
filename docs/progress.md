@@ -2,6 +2,41 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-10 — Day 12 (increment 13: LLM cache + daily budget)
+
+Status: implemented locally; CI on the new commit pending observation
+
+- CI confirmed green on commit b247e47 (lint, unit tests, replay-acceptance,
+  Postgres 16 migration validation), closing increment 12 (stage-3 LLM adapter).
+- `ml/cache_budget.py`:
+  - Cache key = SHA-256 over template_id, model_version and a canonical JSON
+    fingerprint of the event's extracted parameters. Rationale: a template
+    masks parameters that can change the label ("code <c>"); caching on
+    template id alone would answer parameter-heavy templates with a single
+    verdict. Params in the key cost hit rate on those templates — an explicit,
+    measurable tradeoff over silently wrong cached answers. The eval report
+    (step 16) will report cache hit rate and, in the ablation, the
+    template-only-vs-params-keyed difference.
+  - `CacheStore`/`SpendLedger` protocols so unit tests use in-memory fakes and
+    the classifier worker (step 14) wires the Postgres-backed implementations;
+    corrupt cache rows read as None, cache write failures are suppressed.
+  - `Budget`: durable per-UTC-day spend ledger; `allow()` is False when the
+    cap is reached or stage 3 is disabled (`daily_cap_usd <= 0` disables), so
+    the demo cannot run up a bill; `status()` feeds the dashboard flag.
+- Migration 0003 + `LlmSpend` ORM model: `llm_spend(day PK, cost_usd,
+  llm_calls)`; the Postgres ledger must use an atomic upsert increment
+  (multiple workers append concurrently) — wiring happens in step 14.
+- Tests: 166 passing (15 new). Key determinism, params changing the key,
+  param-order canonicalisation, template/model-version separation; roundtrip,
+  corrupt rows (empty label, out-of-range / non-numeric confidence, missing
+  label) reading as None, broken store not crashing `put_cached`; zero cap
+  and disabled flag blocking stage 3, under-cap→blocked transition, day reset,
+  status dict, shared-ledger visibility across two Budget objects (the
+  property the Postgres ledger must preserve). Migration test extended to
+  cover `llm_spend`.
+- Lint, format, strict mypy green locally. Next: step 14 — cascade routing
+  and the classifier worker (Postgres cache/ledger wiring, ADRs 3 & 4).
+
 ## 2026-12-09 — Day 11 (increment 12: stage-3 LLM adapter)
 
 Status: implemented locally; CI on the new commit pending observation

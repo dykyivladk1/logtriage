@@ -11,7 +11,7 @@ migration mirrors. Idempotency rules live in the constraints:
   trigger a second LLM call.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 
 import sqlalchemy as sa
 from sqlalchemy import (
@@ -133,6 +133,21 @@ class LlmCache(Base):
     label: Mapped[str] = mapped_column(String(128), nullable=False)
     confidence: Mapped[float] = mapped_column(Numeric(6, 5), nullable=False)
     reason: Mapped[str | None] = mapped_column(Text)
+
+
+class LlmSpend(Base):
+    """One row per UTC day: durable stage-3 spend for the daily budget cap.
+
+    Multiple workers append concurrently, so the row is updated with an
+    atomic SQL increment rather than a read-modify-write; the Postgres-backed
+    ledger uses INSERT ... ON CONFLICT with cost = cost + excluded cost.
+    """
+
+    __tablename__ = "llm_spend"
+
+    day: Mapped[date] = mapped_column(sa.Date, primary_key=True)
+    cost_usd: Mapped[float] = mapped_column(Numeric(14, 8), nullable=False, default=0.0)
+    llm_calls: Mapped[int] = mapped_column(BigInteger, nullable=False, default=0)
 
 
 class Outbox(Base):

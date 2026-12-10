@@ -16,6 +16,7 @@ from logtriage_common.db import Base
 
 MIGRATION = Path("migrations/versions/0001_initial_schema.py")
 MIGRATION_OUTBOX = Path("migrations/versions/0002_outbox.py")
+MIGRATION_SPEND = Path("migrations/versions/0003_llm_spend.py")
 TABLES = {
     "events",
     "templates",
@@ -24,6 +25,7 @@ TABLES = {
     "feedback",
     "llm_cache",
     "outbox",
+    "llm_spend",
 }
 
 
@@ -33,7 +35,7 @@ def test_metadata_contains_all_spec_tables() -> None:
 
 @pytest.mark.parametrize("table", sorted(TABLES))
 def test_migration_declares_every_table(table: str) -> None:
-    for path in (MIGRATION, MIGRATION_OUTBOX):
+    for path in (MIGRATION, MIGRATION_OUTBOX, MIGRATION_SPEND):
         text = path.read_text()
         if re.search(rf'op\.create_table\(\s*"{table}"', text):
             return
