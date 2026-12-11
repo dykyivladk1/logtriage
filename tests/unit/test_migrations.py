@@ -55,9 +55,13 @@ def test_events_primary_key_is_event_id() -> None:
     assert "PRIMARY KEY (event_id)" in ct
 
 
-def test_llm_cache_keyed_by_template_and_model() -> None:
+def test_llm_cache_keyed_by_full_cache_key() -> None:
+    # ADR 0004: the cache key is a SHA-256 over template + model version +
+    # params fingerprint; the plain template/model pair is NOT the primary key
+    # because a template alone can mask parameters that change the label.
     ct = str(CreateTable(Base.metadata.tables["llm_cache"]))
-    assert "PRIMARY KEY (template_id, model_version)" in ct
+    assert "PRIMARY KEY (cache_key)" in ct
+    assert "template_id" in ct and "model_version" in ct
 
 
 def test_incident_status_index_exists() -> None:

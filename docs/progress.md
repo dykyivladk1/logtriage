@@ -2,6 +2,51 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-11 — Day 13 (increment 14: cascade routing + classifier worker)
+
+Status: implemented locally; CI on the new commit pending observation
+
+- CI confirmed green on commit d90c109 (lint, unit tests, replay-acceptance,
+  Postgres 16 migration validation), closing increment 13 (LLM cache + budget).
+- `ml/cascade.py`: three-stage routing — stage 1 accepts when calibrated max
+  probability >= tau1; stage 2 when kNN vote share >= tau2; stage 3 otherwise,
+  with the stage-2 neighbours as few-shot examples. Cache consulted before the
+  LLM (key = template + model version + params fingerprint); the budget gate
+  and the LLM client's breaker/fallback produce the deterministic stage-1
+  label with `low_confidence=True` when stage 3 is unavailable. `CascadeDecision`
+  carries full stage evidence (confidences, per-stage latency, cost, llm_calls,
+  breaker/budget flags, cached flag) for the predictions row and eval report.
+  Only successful LLM verdicts are cached — failures and fallbacks cannot
+  poison the cache. tau1/tau2 are plain constructor parameters; tuning is the
+  validation-only sweep (step 16).
+- `services/classifier_worker/`: consumes logs.parsed per batch —
+  idempotent predictions (INSERT ... ON CONFLICT DO NOTHING on the
+  (event_id, model_version) unique key), new cache entries and outbox rows for
+  logs.classified in ONE transaction, ack only after commit. The sync
+  CacheStore protocol is bridged per batch: `prefetch_cache` loads existing
+  llm_cache rows into a `_BatchCacheStore`, and `persist_cache_writes` flushes
+  new verdicts inside the same transaction. Corrupt cache rows read as a miss.
+  Missing stream fields raise poison so the batch dead-letters.
+  `services/classifier_worker/build.py` wires the real artifacts (baseline
+  joblib, kNN npz, classes.json, Z.ai LLM settings) and fails fast at startup
+  on missing artifacts.
+- Migration 0004: `llm_cache` re-keyed to the full cache_key PK (cache-only
+  table; recreating it is safe). ORM + migration test updated; ADR 0004
+  documents why the spec's (template_id, model_version) key alone would mask
+  parameters that change the label, and that the hit-rate cost is measured in
+  the eval cache ablation rather than assumed.
+- ADR 0003 (cascade instead of LLM-only) and ADR 0004 (template cache +
+  params fingerprint) written.
+- Tests: 182 passing (16 new). Stage-1 shortcut, stage-2 vote acceptance,
+  fall-through to LLM, cache hit skipping the call, params changing the key,
+  budget block fallback, LLM failure fallback, tau validation, sklearn stage-1
+  adapter; worker: predictions + outbox written, replay idempotent (one row
+  per (event_id, model_version), one cache row per template, one LLM call per
+  batch thanks to the per-batch cache), new model version writes a second
+  prediction, poison payloads raise, payload shape.
+- Lint, format, strict mypy green locally. Next: step 15 — evaluation command
+  covering all four approaches on the same eligible subset.
+
 ## 2026-12-10 — Day 12 (increment 13: LLM cache + daily budget)
 
 Status: implemented locally; CI on the new commit pending observation

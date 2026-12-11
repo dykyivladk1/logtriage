@@ -7,8 +7,8 @@ migration mirrors. Idempotency rules live in the constraints:
 - events.event_id is the PK; inserts use ON CONFLICT DO NOTHING.
 - predictions are unique per (event_id, model_version): a replayed message
   writes one prediction row, not two.
-- llm_cache is keyed by (template_id, model_version): repeat templates never
-  trigger a second LLM call.
+- llm_cache is keyed by the full cache key (template + model version + params
+  fingerprint, ADR 0004); repeat template/params pairs never re-call the LLM.
 """
 
 from datetime import date, datetime
@@ -69,7 +69,11 @@ class Template(Base):
 class Prediction(Base):
     __tablename__ = "predictions"
 
-    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    id: Mapped[int] = mapped_column(
+        BigInteger().with_variant(Integer, "sqlite"),
+        primary_key=True,
+        autoincrement=True,
+    )
     event_id: Mapped[str] = mapped_column(
         String(64), ForeignKey("events.event_id"), nullable=False
     )
@@ -126,10 +130,19 @@ class Feedback(Base):
 
 
 class LlmCache(Base):
+    """Cached stage-3 verdicts.
+
+    Keyed by the SHA-256 cache_key over (template_id, model_version, canonical
+    params): a template alone would mask parameter values that change the
+    label. ``template_id``/``model_version`` stay as columns so cache hit rates
+    per model version can be measured. See ml/cache_budget.py.
+    """
+
     __tablename__ = "llm_cache"
 
-    template_id: Mapped[str] = mapped_column(String(64), primary_key=True)
-    model_version: Mapped[str] = mapped_column(String(64), primary_key=True)
+    cache_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    template_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    model_version: Mapped[str] = mapped_column(String(64), nullable=False)
     label: Mapped[str] = mapped_column(String(128), nullable=False)
     confidence: Mapped[float] = mapped_column(Numeric(6, 5), nullable=False)
     reason: Mapped[str | None] = mapped_column(Text)
