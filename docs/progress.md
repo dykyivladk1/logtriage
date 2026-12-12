@@ -2,6 +2,41 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-12 — Day 14 (increment 15: eval command, four approaches on one subset)
+
+Status: implemented locally; CI on the new commit pending observation
+
+- CI confirmed green on commit 268c4b8 (lint, unit tests, replay-acceptance,
+  Postgres 16 migration validation), closing increment 14 (cascade + worker).
+- `ml/eval.py`: evaluation command comparing baseline-only, embeddings-only,
+  LLM-only and the cascade on the EXACT same rows (acceptance rule).
+  - Default eligible subset is the golden set (indices from data/golden.json,
+    validated to be inside the test split); `--subset full_test` evaluates
+    every test row. Cheap models additionally run on the full test split when
+    the headline subset is golden — stored in `full_test_cheap`, never mixed
+    into the headline comparison.
+  - Per approach: macro-F1, per-class P/R/F1, confusion matrix, unseen-template
+    macro-F1 + row count (train templates computed via ml/templates), p50/p95
+    per-line latency. LLM-only and cascade also report llm_calls and cost per
+    1,000 lines taken from the clients' own accounting (0.0 unless a transport
+    reports prices — no invented pricing); the cascade additionally reports
+    stage shares and cache hits.
+  - Cache ablation: run once with the template cache and once with
+    `--no-cache`; quality must be identical, calls/cost differ.
+  - `--mock-llm` wires a deterministic stub transport and is recorded as
+    `mock_llm: true` in the report; without it an empty API key raises before
+    any rows run, so a half-configured eval cannot produce fake numbers.
+  - `make eval` target added (ARGS passthrough).
+- Tests: 192 passing (10 new): identical-row counts across approaches, per-class
+  + unseen-template metrics, stage shares / cost / calls per 1k, empty-row
+  rejection, golden indices outside test rejected, unknown subset rejected,
+  full_test subset leaves full_test_cheap empty, cache ablation (hits > 0 with
+  cache, 1000 calls/1k without, equal macro-F1), build_llm key-or-mock rule,
+  report JSON serialisation. No network, no real LLM.
+- Lint, format, strict mypy green locally. Next: step 16 — validation-only tau
+  sweep + cost/F1 curve, confusion matrices, unseen-template metrics and cache
+  ablation in reports/eval.md with real dataset/model hashes.
+
 ## 2026-12-11 — Day 13 (increment 14: cascade routing + classifier worker)
 
 Status: implemented locally; CI on the new commit pending observation

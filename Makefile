@@ -1,4 +1,4 @@
-.PHONY: lint format types test check up down migrate compose-check replay-acceptance
+.PHONY: lint format types test check eval up down migrate compose-check replay-acceptance
 
 lint:
 	ruff check .
@@ -16,6 +16,11 @@ test:
 	pytest
 
 check: lint test
+
+# Eval runs need trained artifacts + the BGL file + (for real numbers) an
+# LLM key; with neither, use `make eval ARGS="--mock-llm ..."` for plumbing.
+eval:
+	python -m ml.eval $(ARGS)
 
 # Local stack (needs Docker on the host; CI uses service containers instead).
 up:
