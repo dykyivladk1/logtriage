@@ -118,7 +118,38 @@ def test_index_version_is_deterministic_and_changes_with_inputs() -> None:
     assert len(v1) == 16
 
 
-def test_minilm_lazy_import_error_is_actionable() -> None:
+def test_minilm_lazy_import_error_is_actionable(monkeypatch) -> None:
+    monkeypatch.delenv("LOGTRIAGE_ENCODER", raising=False)
+    enc = MiniLMEncoder()
+    assert enc.name.startswith("sentence-transformers/")
+    if not _has_sentence_transformers():
+        with pytest.raises(RuntimeError, match="ml.*extra"):
+            enc.encode(["hello"])
+
+
+def test_minilm_fallback_encoder_mode(monkeypatch) -> None:
+    """LOGTRIAGE_ENCODER=deterministic-hash swaps in the dependency-free encoder.
+
+    In this mode .name records the fallback (so reports cannot pass hashed
+    vectors off as MiniLM) and encode() works without sentence-transformers.
+    """
+    monkeypatch.setenv("LOGTRIAGE_ENCODER", "deterministic-hash")
+    monkeypatch.setenv("LOGTRIAGE_ENCODER_DIM", "16")
+    enc = MiniLMEncoder()
+    assert enc.name == "deterministic-char3-16"
+    assert enc.dim == 16
+    vectors = enc.encode(["instruction cache parity error corrected"])
+    assert vectors.shape == (1, 16)
+    norm = float(np.linalg.norm(vectors[0]))
+    assert norm == pytest.approx(1.0)
+    # dim is validated
+    monkeypatch.setenv("LOGTRIAGE_ENCODER_DIM", "not-a-number")
+    with pytest.raises(ValueError):
+        MiniLMEncoder()
+
+
+def test_minilm_fallback_disabled_by_default(monkeypatch) -> None:
+    monkeypatch.delenv("LOGTRIAGE_ENCODER", raising=False)
     enc = MiniLMEncoder()
     assert enc.name.startswith("sentence-transformers/")
     if not _has_sentence_transformers():

@@ -14,6 +14,7 @@ Constraints honoured here:
 
 import hashlib
 import json
+import os
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
@@ -22,6 +23,33 @@ from typing import TYPE_CHECKING, Any, Protocol
 import numpy as np
 
 DEFAULT_EMBEDDING_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
+
+# Opt-in escape hatch for environments where sentence-transformers cannot be
+# installed (e.g. the small dev VM). When LOGTRIAGE_ENCODER=deterministic-hash,
+# MiniLMEncoder delegates to DeterministicEncoder and reports it in .name, so
+# any report built on it states the truth instead of silently pretending to be
+# MiniLM. Never set this for real quality measurements.
+FALLBACK_ENCODER_ENV = "LOGTRIAGE_ENCODER"
+FALLBACK_ENCODER_VALUE = "deterministic-hash"
+FALLBACK_ENCODER_DIM_ENV = "LOGTRIAGE_ENCODER_DIM"
+
+
+def _fallback_requested() -> bool:
+    return (
+        os.environ.get(FALLBACK_ENCODER_ENV, "").strip().lower()
+        == FALLBACK_ENCODER_VALUE
+    )
+
+
+def _fallback_dim() -> int:
+    raw = os.environ.get(FALLBACK_ENCODER_DIM_ENV, "").strip()
+    if not raw:
+        return 64
+    dim = int(raw)
+    if dim <= 0:
+        raise ValueError(f"{FALLBACK_ENCODER_DIM_ENV} must be a positive integer")
+    return dim
+
 
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
@@ -67,34 +95,54 @@ class MiniLMEncoder:
 
     The model downloads on first use; this must run in CI or a provisioned
     worker, not on the small dev VM.
+
+    If ``LOGTRIAGE_ENCODER=deterministic-hash`` is set, this encoder wraps
+    :class:`DeterministicEncoder` instead and ``.name`` says so, so downstream
+    reports can never present hashed vectors as MiniLM embeddings.
     """
 
     def __init__(self, model_name: str = DEFAULT_EMBEDDING_MODEL) -> None:
         self._model_name = model_name
         self._model: Any = None
+        self._fallback: DeterministicEncoder | None = None
+        if _fallback_requested():
+            self._fallback = DeterministicEncoder(dim=_fallback_dim())
 
     @property
     def name(self) -> str:
+        if self._fallback is not None:
+            return self._fallback.name
         return self._model_name
 
     @property
     def dim(self) -> int:
+        if self._fallback is not None:
+            return self._fallback.dim
         self._ensure_model()
         return int(self._model.get_sentence_embedding_dimension())
 
     def _ensure_model(self) -> "SentenceTransformer":
+        if self._fallback is not None:
+            raise RuntimeError(
+                "MiniLMEncoder is running the deterministic-hash fallback; "
+                "sentence-transformers is not used in this mode"
+            )
         if self._model is None:
             try:
                 from sentence_transformers import SentenceTransformer
             except ImportError as exc:  # pragma: no cover - env dependent
                 raise RuntimeError(
                     "sentence-transformers is not installed; install the 'ml' "
-                    "extra to use MiniLMEncoder"
+                    "extra to use MiniLMEncoder (or set "
+                    f"{FALLBACK_ENCODER_ENV}={FALLBACK_ENCODER_VALUE} for the "
+                    "deterministic fallback)"
                 ) from exc
             self._model = SentenceTransformer(self._model_name)
         return self._model
 
     def encode(self, texts: list[str]) -> np.ndarray:
+        if self._fallback is not None:
+            return self._fallback.encode(texts)
         if not texts:
             return np.zeros((0, self.dim), dtype=np.float32)
         model = self._ensure_model()

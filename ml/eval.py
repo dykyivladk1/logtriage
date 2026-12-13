@@ -16,6 +16,10 @@ What this module guarantees (spec, "Eval report" + acceptance rules):
   transport reports it) — nothing is invented here.
 - Templates seen in train are tracked so every approach also reports
   metrics on unseen templates only (leakage honesty).
+- With ``--sweep`` the tau1/tau2 sweep runs on the VALIDATION split only
+  (ml/tune_thresholds); the held-out test is never used for selection.
+- With ``--report-dir`` a markdown report (reports/eval.md) is rendered
+  from the same payload as eval.json via ml/report.
 
 The LLM is always injected: the CLI requires either a real API key in the
 environment or ``--mock-llm`` (a deterministic stub flagged in the report,
@@ -47,6 +51,11 @@ from ml.templates import template_of
 # still yield a label so the row set stays identical across approaches.
 LLM_ONLY_FALLBACK_LABEL = "normal"
 MOCK_LLM_CONFIDENCE = 0.9
+
+# tau sweep grid for --sweep (validation only)
+SWEEP_TAU1_VALUES = [0.5, 0.7, 0.8, 0.9, 0.95, 0.99]
+SWEEP_TAU2_VALUES = [0.5, 0.6, 0.7, 0.8, 0.9, 1.0]
+SWEEP_TOLERANCE = 0.02
 
 
 class MockTransport:
@@ -150,7 +159,6 @@ def _percentile(values: list[float], q: float) -> float:
 
 
 def _build_confusion(labels: list[str], preds: list[str]) -> dict[str, dict[str, int]]:
-    classes = sorted(set(labels) | set(preds))
     classes = sorted(set(labels) | set(preds))
     matrix = {truth: dict.fromkeys(classes, 0) for truth in classes}
     for truth, pred in zip(labels, preds, strict=True):
@@ -462,6 +470,22 @@ def main(argv: list[str] | None = None) -> int:
         "--golden", default="data/golden.json", help="golden set indices json"
     )
     parser.add_argument("--out", default="reports/eval.json")
+    parser.add_argument(
+        "--report-dir",
+        default=None,
+        help="when set, also writes eval.md (markdown) into that directory",
+    )
+    parser.add_argument(
+        "--sweep",
+        action="store_true",
+        help="run the validation-only tau1/tau2 sweep and include it in the report",
+    )
+    parser.add_argument(
+        "--encoder",
+        choices=("minilm", "deterministic"),
+        default="minilm",
+        help="stage-2 encoder; deterministic is a hash stub for CI plumbing runs",
+    )
     parser.add_argument("--tau1", type=float, default=0.9)
     parser.add_argument("--tau2", type=float, default=0.8)
     parser.add_argument("--k", type=int, default=10)
@@ -523,15 +547,86 @@ def main(argv: list[str] | None = None) -> int:
         model_version=model_version,
         mock_llm=args.mock_llm,
     )
+    payload = report.to_dict()
+
+    if args.sweep:
+        payload["threshold_sweep"] = _run_sweep(
+            records, split, stage1, encoder, knn, llm, model_version, args.k
+        )
+
+    if args.report_dir:
+        from ml.report import build_provenance, write_reports
+
+        knn_meta = json.loads(Path(knn_paths[-1]).with_suffix(".json").read_text())
+        payload["provenance"] = build_provenance(
+            Path(args.file),
+            Path(args.classes),
+            {
+                "train": len(split.train),
+                "val": len(split.val),
+                "test": len(split.test),
+            },
+            {
+                "baseline": model_version,
+                "knn": str(knn_meta.get("model_version", "")),
+                "llm": llm.settings.model,
+            },
+        )
+        write_reports(payload, args.report_dir)
 
     out_path = Path(args.out)
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    out_path.write_text(json.dumps(report.to_dict(), indent=2, sort_keys=True) + "\n")
+    out_path.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
     summary = {
         name: round(result.macro_f1, 4) for name, result in report.approaches.items()
     }
     print(json.dumps({"subset": report.subset, "macro_f1": summary}))
     return 0
+
+
+def _run_sweep(
+    records: list[Any],
+    split: Split,
+    stage1: SklearnStage1,
+    encoder: Encoder,
+    knn: KnnIndex,
+    llm: LlmClient,
+    model_version: str,
+    k: int,
+) -> dict[str, Any]:
+    """Validation-only tau sweep: LLM-only reference + sweep + selection."""
+    from ml.tune_thresholds import (
+        collect_val_stages,
+        fetch_stage3_verdicts,
+        llm_only_val_macro_f1,
+        sweep_thresholds,
+    )
+
+    ref_f1 = llm_only_val_macro_f1(
+        records, split, llm, fallback_label=LLM_ONLY_FALLBACK_LABEL
+    )
+    rows = collect_val_stages(records, split, stage1, encoder, knn, k=k)
+    cascade = Cascade(
+        stage1=stage1,
+        knn=knn,
+        encoder=encoder,
+        llm=llm,
+        budget=Budget(),
+        cache_store=_report_cache_store(),
+        tau1=1.0,
+        tau2=1.0,
+        k=k,
+    )
+    verdicts = fetch_stage3_verdicts(rows, cascade, model_version=model_version)
+    result = sweep_thresholds(
+        rows,
+        verdicts,
+        llm_only_val_macro_f1=ref_f1,
+        tau1_values=SWEEP_TAU1_VALUES,
+        tau2_values=SWEEP_TAU2_VALUES,
+        tolerance=SWEEP_TOLERANCE,
+    )
+    return result.to_dict()
 
 
 def _report_cache_store() -> Any:
