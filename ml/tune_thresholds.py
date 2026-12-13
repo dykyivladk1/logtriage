@@ -103,6 +103,9 @@ class SweepResult:
             "tolerance": self.tolerance,
             "n_points": len(self.points),
             "points": [p.to_dict() for p in self.points],
+            # cost-vs-F1 frontier for the README chart: derived from the
+            # measured points above, no new numbers
+            "cost_f1_frontier": [p.to_dict() for p in pareto_frontier(self.points)],
         }
         if self.selected is not None:
             payload["selected"] = self.selected.to_dict()
@@ -193,6 +196,36 @@ def route_row(
         # stage-3 fallback keeps the deterministic stage-1 answer
         return row.s1_label, "baseline"
     return verdict.label, "llm"
+
+
+def pareto_frontier(points: list["SweepPoint"]) -> list["SweepPoint"]:
+    """Cost-vs-F1 Pareto frontier over the measured sweep points.
+
+    A point is on the frontier when no other point is both cheaper or equal
+    in cost AND better or equal in macro-F1 (with at least one strict
+    inequality). Deterministic: sorted by (cost, -F1, tau1, tau2); equal-cost
+    duplicates keep only the highest-F1 representative. Pure arithmetic over
+    measured points — no new numbers are produced here.
+    """
+    if not points:
+        return []
+    best_per_cost: dict[float, SweepPoint] = {}
+    for p in points:
+        cur = best_per_cost.get(p.cost_per_1000_usd)
+        if cur is None or (p.macro_f1, -p.tau1, -p.tau2) > (
+            cur.macro_f1,
+            -cur.tau1,
+            -cur.tau2,
+        ):
+            best_per_cost[p.cost_per_1000_usd] = p
+    frontier: list[SweepPoint] = []
+    best_f1 = -1.0
+    for cost in sorted(best_per_cost):
+        p = best_per_cost[cost]
+        if p.macro_f1 > best_f1:
+            frontier.append(p)
+            best_f1 = p.macro_f1
+    return frontier
 
 
 def sweep_thresholds(

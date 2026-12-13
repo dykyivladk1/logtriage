@@ -288,6 +288,23 @@ def _sweep_section(sweep: Mapping[str, Any]) -> str:
         )
     if sweep.get("selection_error"):
         lines.append(f"Selection error: {sweep['selection_error']}")
+    frontier = sweep.get("cost_f1_frontier") or []
+    if frontier:
+        lines.append("")
+        lines.append(
+            "Cost-vs-F1 frontier (Pareto points of the sweep above; plot these "
+            "for the README chart):"
+        )
+        lines.append("")
+        lines.append("| tau1 | tau2 | macro-F1 | cost/1k USD | LLM calls/1k |")
+        lines.append("|---|---|---|---|---|")
+        for point in frontier:
+            lines.append(
+                f"| {point.get('tau1')} | {point.get('tau2')} "
+                f"| {_fmt(point.get('macro_f1'))} "
+                f"| {_fmt(point.get('cost_per_1000_usd'), 6)} "
+                f"| {_fmt(point.get('llm_calls_per_1000'), 1)} |"
+            )
     return "\n".join(lines)
 
 

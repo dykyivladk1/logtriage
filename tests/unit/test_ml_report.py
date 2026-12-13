@@ -171,6 +171,15 @@ def test_ablation_section_marks_equal_f1_requirement() -> None:
 
 
 @pytest.mark.unit
+def test_sweep_section_renders_cost_f1_frontier() -> None:
+    sweep = sample_payload()["threshold_sweep"]
+    sweep["cost_f1_frontier"] = [sweep["selected"]]
+    section = _sweep_section(sweep)
+    assert "Cost-vs-F1 frontier" in section
+    assert "| 0.9 | 0.8 |" in section
+
+
+@pytest.mark.unit
 def test_targets_section_computes_gap_and_ratio() -> None:
     payload = sample_payload()
     section = _targets_section(payload)

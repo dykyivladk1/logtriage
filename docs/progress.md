@@ -2,6 +2,32 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-13 — Day 15 (increment 16: cost-vs-F1 frontier for the sweep; step 16 closed)
+
+Status: implemented locally; CI on the new commit pending observation
+
+- CI confirmed green on commit 15f8afd (lint, unit tests, replay-acceptance,
+  Postgres 16 migration validation), closing increment 15 (eval command).
+- Plan step 16 review: the validation-only tau sweep (`ml/tune_thresholds.py`),
+  cache ablation, confusion matrices, unseen-template metrics and real
+  provenance (dataset sha256, split sizes, model versions) already existed and
+  were covered by tests. The remaining deliverable was the cost-vs-F1 curve.
+- `ml/tune_thresholds.pareto_frontier`: cost-vs-F1 Pareto frontier derived
+  from the measured sweep points — a point survives when no other measured
+  point is both <= its cost and >= its macro-F1 (one strict). Deterministic:
+  best point per cost level (highest F1, then lower tau), then strictly
+  F1-increasing walk over ascending cost. Pure arithmetic over measured
+  points; no new numbers. Exposed as `cost_f1_frontier` in
+  `SweepResult.to_dict()` (eval.json) and rendered as a table in
+  reports/eval.md ("plot these for the README chart").
+- Tests: 218 passing (2 new). Frontier keeps only non-dominated points
+  (cheapest / same-cost-higher-F1 / best-F1 cases, dominated same-F1-higher-
+  cost removed), equal-cost duplicates keep the highest-F1 representative,
+  empty/single input, serialization carries the frontier, markdown renders
+  the frontier table.
+- Lint, format, strict mypy green locally. CI on this commit is pending and
+  must be observed before step 17 (retries, DLQ, XAUTOCLAIM, redrive).
+
 ## 2026-12-12 — Day 14 (increment 15: eval command, four approaches on one subset)
 
 Status: implemented locally; CI on the new commit pending observation

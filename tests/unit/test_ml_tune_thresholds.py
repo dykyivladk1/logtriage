@@ -19,6 +19,7 @@ from ml.tune_thresholds import (
     collect_val_stages,
     fetch_stage3_verdicts,
     llm_only_val_macro_f1,
+    pareto_frontier,
     route_row,
     select_thresholds,
     sweep_thresholds,
@@ -372,3 +373,40 @@ def test_sweep_result_serializes() -> None:
     assert payload["split"] == "validation"
     assert len(payload["points"]) == 1
     assert payload["points"][0]["tau1"] == 0.9
+    # the cost-vs-F1 frontier is derived from the same points
+    assert payload["cost_f1_frontier"] == payload["points"]
+
+
+@pytest.mark.unit
+def test_pareto_frontier_keeps_cost_f1_tradeoff() -> None:
+    def point(tau1: float, f1: float, cost: float) -> SweepPoint:
+        return SweepPoint(
+            tau1=tau1,
+            tau2=0.8,
+            n_rows=10,
+            macro_f1=f1,
+            stage_shares={"baseline": 1.0},
+            llm_calls_per_1000=cost * 1000,
+            cost_per_1000_usd=cost,
+            cache_hit_rate=0.0,
+        )
+
+    points = [
+        point(0.1, 0.80, 0.0),  # on frontier: cheapest
+        point(0.3, 0.75, 0.01),  # dominated: costs more, F1 lower than 0.80
+        point(0.5, 0.90, 0.01),  # on frontier: same cost, higher F1
+        point(0.7, 0.90, 0.05),  # dominated: equal F1, higher cost
+        point(0.9, 0.95, 0.10),  # on frontier
+    ]
+    frontier = pareto_frontier(points)
+    assert [(p.tau1, p.macro_f1) for p in frontier] == [
+        (0.1, 0.80),
+        (0.5, 0.90),
+        (0.9, 0.95),
+    ]
+    # empty and single inputs
+    assert pareto_frontier([]) == []
+    assert len(pareto_frontier([point(0.9, 0.9, 0.5)])) == 1
+    # equal-cost duplicates keep only the highest-F1 representative
+    dup = pareto_frontier([point(0.5, 0.90, 0.01), point(0.3, 0.75, 0.01)])
+    assert [p.tau1 for p in dup] == [0.5]
