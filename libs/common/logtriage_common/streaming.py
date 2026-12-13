@@ -32,6 +32,40 @@ EVENT_ID_FIELD = "event_id"
 # Retry/dead-letter bookkeeping fields added on top of the original payload.
 ATTEMPTS_FIELD = "_attempts"
 ERROR_FIELD = "_error"
+SOURCE_FIELD = "_source_stream"
+
+
+class PoisonMessage(Exception):
+    """A message that fails validation and must never be retried.
+
+    Raising this from a handler sends the message straight to the DLQ
+    (spec: "a message that fails validation goes straight to the DLQ,
+    never into a retry loop").
+    """
+
+
+def backoff_delay(
+    attempt: int,
+    base_seconds: float = 0.5,
+    cap_seconds: float = 30.0,
+    jitter: float = 0.2,
+    rng: Any = None,
+) -> float:
+    """Exponential backoff with additive jitter for retry loops.
+
+    ``attempt`` starts at 1. Delay = min(base * 2^(attempt-1), cap), plus a
+    uniform +/-jitter fraction so concurrent workers do not retry in lockstep.
+    ``rng`` is injectable for deterministic tests (needs a ``uniform(a, b)``).
+    """
+    import random as _random
+
+    exponent = min(attempt - 1, 60)  # guard against overflow on absurd inputs
+    delay = min(base_seconds * (2**exponent), cap_seconds)
+    spread = delay * jitter
+    roller = rng if rng is not None else _random
+    roll = float(roller.uniform(-spread, spread))
+    result: float = max(0.0, delay + roll)
+    return result
 
 
 @dataclass
@@ -119,7 +153,9 @@ class StreamConsumer:
     ) -> None:
         """Run handler over a batch, then ack. Failures stay pending and are
         retried via claims; after max_attempts the message goes to the DLQ
-        and is acked so it cannot block the group.
+        and is acked so it cannot block the group. A handler that raises
+        PoisonMessage dead-letters the whole batch immediately (poison
+        messages never enter the retry loop).
         """
         if messages is None:
             messages = await self.read_batch(stream)
@@ -127,6 +163,9 @@ class StreamConsumer:
             return
         try:
             await handler(messages)
+        except PoisonMessage as exc:
+            await self._dead_letter(stream, messages, exc, attempts="poison")
+            return
         except Exception as exc:
             await self._handle_failure(stream, messages, exc)
             return
@@ -150,14 +189,10 @@ class StreamConsumer:
             self._attempts[msg.msg_id] = self._attempts.get(msg.msg_id, 0) + 1
 
         dead = [m for m in messages if self._attempts[m.msg_id] >= cfg.max_attempts]
-        if dead:
-            for msg in dead:
-                payload = dict(msg.fields)
-                payload[ATTEMPTS_FIELD] = str(self._attempts[msg.msg_id])
-                payload[ERROR_FIELD] = str(exc)[:1_000]
-                await self._client.xadd(cfg.dlq_stream, payload)
-                self._attempts.pop(msg.msg_id, None)
-            await self.ack(stream, dead)
+        for msg in dead:
+            await self._dead_letter(
+                stream, [msg], exc, attempts=str(self._attempts.pop(msg.msg_id))
+            )
         log.warning(
             "batch_failed",
             stream=stream,
@@ -165,6 +200,59 @@ class StreamConsumer:
             dead_lettered=len(dead),
             error=str(exc)[:200],
         )
+
+    async def _dead_letter(
+        self,
+        stream: str,
+        messages: list[StreamMessage],
+        exc: Exception,
+        attempts: str,
+    ) -> None:
+        """Write messages to the DLQ with provenance (source stream, error,
+        attempt count) and ack them so they cannot block the group."""
+        for msg in messages:
+            payload = dict(msg.fields)
+            payload[SOURCE_FIELD] = stream
+            payload[ATTEMPTS_FIELD] = attempts
+            payload[ERROR_FIELD] = str(exc)[:1_000]
+            await self._client.xadd(self._config.dlq_stream, payload)
+            self._attempts.pop(msg.msg_id, None)
+        await self.ack(stream, messages)
+        log.warning(
+            "dead_lettered", stream=stream, count=len(messages), error=str(exc)[:200]
+        )
+
+
+async def redrive(client: Any, dlq_stream: str, batch_size: int = 100) -> int:
+    """Move dead-letter messages back to their source stream.
+
+    Reads the whole DLQ with XRANGE, re-publishes each entry to its recorded
+    ``_source_stream`` (bookkeeping fields stripped, original payload intact),
+    then deletes it from the DLQ with XDEL. Returns the number of messages
+    redriven. If re-publishing raises partway through, already-published
+    entries are deleted first (they are on their source stream, so nothing
+    is lost) and the error propagates so the caller can retry the rest.
+    """
+    entries = await client.xrange(dlq_stream, min="-", max="+", count=batch_size)
+    redriven = 0
+    for msg_id, fields in entries:
+        decoded = {
+            (k.decode() if isinstance(k, bytes) else k): (
+                v.decode() if isinstance(v, bytes) else v
+            )
+            for k, v in (fields or {}).items()
+        }
+        source = decoded.pop(SOURCE_FIELD, None)
+        if not source:
+            # No provenance (foreign entry): leave it; deleting someone
+            # else's message would be unsafe.
+            continue
+        for key in (ATTEMPTS_FIELD, ERROR_FIELD):
+            decoded.pop(key, None)
+        await client.xadd(source, decoded)
+        await client.xdel(dlq_stream, msg_id)
+        redriven += 1
+    return redriven
 
 
 def _unpack_claim(result: Any) -> tuple[bytes, list[Any], list[Any]]:

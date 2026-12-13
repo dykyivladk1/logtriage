@@ -14,9 +14,13 @@ import pytest
 from logtriage_common.streaming import (
     ATTEMPTS_FIELD,
     ERROR_FIELD,
+    SOURCE_FIELD,
     ConsumerConfig,
+    PoisonMessage,
     StreamConsumer,
     StreamMessage,
+    backoff_delay,
+    redrive,
 )
 
 
@@ -90,6 +94,17 @@ class FakeRedis:
         entries = dict(self.streams.get(key, []))
         claimed = [(m, entries[m]) for m in pending[:count] if m in entries]
         return b"0-0", claimed, []
+
+    async def xrange(
+        self, key: str, min: str = "-", max: str = "+", count: int = 100
+    ) -> list[tuple[bytes, dict[bytes, bytes]]]:
+        return list(self.streams.get(key, []))[:count]
+
+    async def xdel(self, key: str, *ids: bytes) -> int:
+        entries = self.streams.get(key, [])
+        before = len(entries)
+        self.streams[key] = [e for e in entries if e[0] not in ids]
+        return before - len(self.streams[key])
 
     # -- introspection -------------------------------------------------
     def dlq_size(self) -> int:
@@ -249,3 +264,135 @@ async def test_read_failure_propagates_so_caller_backs_off() -> None:
 
     with pytest.raises(ConnectionError):
         await consumer.process("logs.raw", handler)
+
+
+# -- step 17: poison messages, backoff, redrive ----------------------------
+
+
+@pytest.mark.unit
+async def test_poison_message_goes_straight_to_dlq_never_retried() -> None:
+    """A handler-raised PoisonMessage dead-letters immediately and is acked,
+    with the source stream recorded for redrive. No retry loop, no pending."""
+    client = FakeRedis()
+    for i in range(3):
+        await client.xadd("logs.raw", {"event_id": f"e{i}", "raw": "bad"})
+    consumer = make_consumer(client, max_attempts=5)
+    await consumer.ensure_group("logs.raw")
+
+    async def validator(batch: list[StreamMessage]) -> None:
+        raise PoisonMessage("malformed line")
+
+    await consumer.process("logs.raw", validator)
+
+    assert client.pending_count("logs.raw") == 0  # acked, not pending
+    assert client.dlq_size() == 3
+    dead = client.streams["logs.dlq"]
+    assert all(d[1][SOURCE_FIELD.encode()] == b"logs.raw" for d in dead)
+    assert all(d[1][ATTEMPTS_FIELD.encode()] == b"poison" for d in dead)
+    assert b"malformed line" in dead[0][1][ERROR_FIELD.encode()]
+    assert dead[0][1][b"event_id"] == b"e0"  # original payload intact
+
+    # No retry: claiming the (empty) pending list yields nothing.
+    assert await consumer.claim_stale("logs.raw") == []
+
+
+@pytest.mark.unit
+async def test_redrive_republishes_to_source_and_clears_dlq() -> None:
+    client = FakeRedis()
+    await client.xadd("logs.raw", {"event_id": "a", "raw": "line"})
+    consumer = make_consumer(client, max_attempts=2)
+    await consumer.ensure_group("logs.raw")
+
+    async def failing(batch: list[StreamMessage]) -> None:
+        raise RuntimeError("transient")
+
+    # Exhaust attempts -> DLQ with provenance.
+    await consumer.process("logs.raw", failing)
+    claimed = await consumer.claim_stale("logs.raw")
+    await consumer.process("logs.raw", failing, messages=claimed)
+    assert client.dlq_size() == 1
+    assert client.pending_count("logs.raw") == 0
+
+    # Redrive: entry returns to logs.raw without bookkeeping fields, DLQ empty.
+    assert await redrive(client, "logs.dlq") == 1
+    assert client.dlq_size() == 0
+    redelivered = client.streams["logs.raw"][1:]
+    assert len(redelivered) == 1
+    fields = {k.decode(): v.decode() for k, v in redelivered[0][1].items()}
+    assert fields["event_id"] == "a"
+    assert SOURCE_FIELD not in fields
+    assert ATTEMPTS_FIELD not in fields
+    assert ERROR_FIELD not in fields
+
+    # The redriven message is processable again by a healthy consumer.
+    batch = await consumer.read_batch("logs.raw")
+    assert len(batch) == 1
+
+
+@pytest.mark.unit
+async def test_redrive_skips_entries_without_source_provenance() -> None:
+    """A foreign DLQ entry with no _source_stream is never deleted blindly."""
+    client = FakeRedis()
+    await client.xadd("logs.dlq", {"event_id": "orphan"})
+    assert await redrive(client, "logs.dlq") == 0
+    assert client.dlq_size() == 1
+
+
+@pytest.mark.unit
+async def test_redrive_empty_dlq_returns_zero() -> None:
+    client = FakeRedis()
+    assert await redrive(client, "logs.dlq") == 0
+
+
+@pytest.mark.unit
+async def test_redrive_honours_batch_size() -> None:
+    client = FakeRedis()
+    for i in range(5):
+        await client.xadd("logs.dlq", {SOURCE_FIELD: "logs.raw", "event_id": f"e{i}"})
+    assert await redrive(client, "logs.dlq", batch_size=3) == 3
+    assert client.dlq_size() == 2
+    assert await redrive(client, "logs.dlq", batch_size=3) == 2
+    assert client.dlq_size() == 0
+    assert len(client.streams["logs.raw"]) == 5
+
+
+class UniformRng:
+    """Deterministic stand-in for random.Random in backoff tests.
+
+    Mimics random.uniform(a, b) = a + (b - a) * fraction.
+    """
+
+    def __init__(self, fraction: float) -> None:
+        self.fraction = fraction
+
+    def uniform(self, a: float, b: float) -> float:
+        return a + (b - a) * self.fraction
+
+
+@pytest.mark.unit
+def test_backoff_delay_exponential_growth_with_cap() -> None:
+    zero_jitter = {"jitter": 0.0}
+    assert backoff_delay(1, rng=UniformRng(0.0), **zero_jitter) == pytest.approx(0.5)
+    assert backoff_delay(2, rng=UniformRng(0.0), **zero_jitter) == pytest.approx(1.0)
+    assert backoff_delay(3, rng=UniformRng(0.0), **zero_jitter) == pytest.approx(2.0)
+    assert backoff_delay(10, rng=UniformRng(0.0), **zero_jitter) == pytest.approx(
+        30.0
+    )  # capped
+    assert backoff_delay(100, rng=UniformRng(0.0), **zero_jitter) == pytest.approx(
+        30.0
+    )  # capped again
+
+
+@pytest.mark.unit
+def test_backoff_delay_jitter_stays_within_bounds() -> None:
+    delay = backoff_delay(1, jitter=0.2, rng=UniformRng(0.1))
+    assert 0.4 <= delay <= 0.6
+    # jitter=0 means no spread; any rng value is irrelevant.
+    assert backoff_delay(1, jitter=0.0, rng=UniformRng(1e9)) == pytest.approx(0.5)
+    assert backoff_delay(1, jitter=0.0, rng=UniformRng(-1e9)) == pytest.approx(0.5)
+
+
+@pytest.mark.unit
+def test_backoff_delay_never_negative() -> None:
+    # A large negative roll must not produce a negative delay.
+    assert backoff_delay(1, jitter=10.0, rng=UniformRng(-1e9)) == 0.0

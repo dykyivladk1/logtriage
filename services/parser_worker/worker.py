@@ -24,6 +24,7 @@ from logtriage_common.streaming import (
     ConsumerConfig,
     StreamConsumer,
     StreamMessage,
+    backoff_delay,
 )
 from services.parser_worker.parser import new_template_miner, parse_line
 
@@ -149,14 +150,27 @@ async def run_worker(sessionmaker: async_sessionmaker[AsyncSession]) -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
 
+    consecutive_failures = 0
     while not stop.is_set():
+        if consecutive_failures:
+            await asyncio.sleep(
+                backoff_delay(min(consecutive_failures, 5)),  # bounded backoff
+            )
         batch = await consumer.read_batch(RAW_STREAM)
         if not batch:
+            consecutive_failures = 0
             continue
         try:
             async with sessionmaker() as session, session.begin():
                 await persist_batch(session, miner, batch)
             await consumer.ack(RAW_STREAM, batch)
+            consecutive_failures = 0
         except Exception as exc:  # noqa: BLE001 - retried/claimed/DLQ by consumer
-            log.warning("parser_batch_failed", error=str(exc)[:200], size=len(batch))
+            consecutive_failures += 1
+            log.warning(
+                "parser_batch_failed",
+                error=str(exc)[:200],
+                size=len(batch),
+                consecutive_failures=consecutive_failures,
+            )
     await client.aclose()

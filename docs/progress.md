@@ -2,6 +2,40 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-13 — Day 15 (increment 17: poison DLQ, backoff with jitter, redrive)
+
+Status: implemented locally; CI on the new commit pending observation
+
+- CI confirmed green on commit e45f60e (lint, unit tests, replay-acceptance,
+  Postgres 16 migration validation), closing increment 16 (cost-vs-F1 frontier).
+- Plan step 17 (retry policy with jitter, poison-message DLQ, XAUTOCLAIM
+  recovery, safe redrive). XAUTOCLAIM claim-based recovery and attempt-bounded
+  DLQ already existed in `libs/common/logtriage_common/streaming.py` (tested);
+  this increment added the missing pieces:
+  - `PoisonMessage`: a handler raising it dead-letters the whole batch
+    immediately (attempt marker "poison") — spec rule that validation failures
+    never enter the retry loop — and is acked so it cannot block the group.
+  - DLQ provenance: every dead-letter entry now carries `_source_stream`
+    alongside the existing `_attempts` / `_error`.
+  - `redrive(client, dlq_stream, batch_size)`: reads DLQ entries with XRANGE,
+    republishes each to its recorded source stream with bookkeeping fields
+    stripped, then XDELs it. Entries without provenance are left in place
+    (never blindly delete a foreign message). Partial failure keeps already-
+    republished entries deleted (nothing lost) and propagates the error.
+  - `backoff_delay(attempt, base, cap, jitter, rng)`: exponential backoff with
+    additive jitter, capped at 30 s, injectable rng for deterministic tests.
+    Both worker loops (parser, classifier) now sleep with bounded backoff on
+    consecutive batch failures instead of spinning on a down database.
+- Tests: 226 passing (8 new). Poison -> immediate DLQ + ack + no retry;
+  redrive republishes to source with bookkeeping stripped and the redriven
+  message is processable again; foreign entries skipped; empty DLQ; batch_size
+  honoured; backoff exponential growth/cap, jitter bounds, never negative.
+  Existing FakeRedis extended with xrange/xdel.
+- Lint, format, strict mypy green locally. CI on this commit is pending and
+  must be observed before step 18 (graceful shutdown + integration failure
+  tests). Note: redrive is a library function; wiring it into an HTTP
+  endpoint (POST /v1/dlq/redrive) comes with the query-api step 22.
+
 ## 2026-12-13 — Day 15 (increment 16: cost-vs-F1 frontier for the sweep; step 16 closed)
 
 Status: implemented locally; CI on the new commit pending observation

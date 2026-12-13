@@ -33,6 +33,7 @@ from logtriage_common.streaming import (
     ConsumerConfig,
     StreamConsumer,
     StreamMessage,
+    backoff_delay,
 )
 from ml.cache_budget import cache_key
 from ml.cascade import Cascade, CascadeDecision
@@ -258,16 +259,27 @@ async def run_worker(
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
 
+    consecutive_failures = 0
     while not stop.is_set():
+        if consecutive_failures:
+            await asyncio.sleep(
+                backoff_delay(min(consecutive_failures, 5)),  # bounded backoff
+            )
         batch = await consumer.read_batch(PARSED_STREAM)
         if not batch:
+            consecutive_failures = 0
             continue
         try:
             async with sessionmaker() as session, session.begin():
                 await classify_batch(session, cascade, batch, model_version)
             await consumer.ack(PARSED_STREAM, batch)
+            consecutive_failures = 0
         except Exception as exc:  # noqa: BLE001 - retried/claimed/DLQ by consumer
+            consecutive_failures += 1
             log.warning(
-                "classifier_batch_failed", error=str(exc)[:200], size=len(batch)
+                "classifier_batch_failed",
+                error=str(exc)[:200],
+                size=len(batch),
+                consecutive_failures=consecutive_failures,
             )
     await client.aclose()
