@@ -252,6 +252,58 @@ async def test_read_batch_empty_returns_no_messages() -> None:
     assert processed == []
 
 
+class BytesReplyRedis(FakeRedis):
+    """FakeRedis variant that mimics redis-py without decode_responses:
+    stream names in XREADGROUP replies come back as bytes (the CI integration
+    tests caught a shape-detection bug that str-keyed fakes hid)."""
+
+    async def xreadgroup(  # type: ignore[override]
+        self,
+        group: str,
+        consumer: str,
+        streams: dict[str, str],
+        count: int = 10,
+        block: int = 0,
+    ) -> list[tuple[bytes, list[tuple[bytes, dict[bytes, bytes]]]]]:
+        out = await super().xreadgroup(group, consumer, streams, count, block)
+        return [(key.encode(), batch) for key, batch in out]
+
+    async def xautoclaim(  # type: ignore[override]
+        self,
+        key: str,
+        group: str,
+        consumer: str,
+        min_idle_time: int,
+        start_id: bytes = b"0-0",
+        count: int = 10,
+    ) -> tuple[bytes, list[tuple[bytes, dict[bytes, bytes]]], list[bytes]]:
+        # Real replies are already bytes here; unchanged shape.
+        return await super().xautoclaim(
+            key, group, consumer, min_idle_time, start_id, count
+        )
+
+
+@pytest.mark.unit
+async def test_decode_handles_bytes_stream_names_like_real_redis() -> None:
+    """XREADGROUP replies with bytes stream names (real redis-py) must decode
+    as nested batches, not be mistaken for flat XAUTOCLAIM pairs."""
+    client = BytesReplyRedis()
+    await client.xadd("logs.raw", {"event_id": "b1", "raw": "line one"})
+    await client.xadd("logs.raw", {"event_id": "b2", "raw": "line two"})
+    consumer = make_consumer(client)
+    await consumer.ensure_group("logs.raw")
+
+    processed: list[StreamMessage] = []
+
+    async def handler(batch: list[StreamMessage]) -> None:
+        processed.extend(batch)
+
+    await consumer.process("logs.raw", handler)
+    assert [m.fields["event_id"] for m in processed] == ["b1", "b2"]
+    assert processed[0].stream == "logs.raw"
+    assert client.pending_count("logs.raw") == 0  # acked normally
+
+
 @pytest.mark.unit
 async def test_read_failure_propagates_so_caller_backs_off() -> None:
     client = FakeRedis()

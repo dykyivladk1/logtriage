@@ -263,18 +263,33 @@ def _unpack_claim(result: Any) -> tuple[bytes, list[Any], list[Any]]:
 
 
 def _decode(
-    source: str, entries: list[tuple[Any, Any]] | list[tuple[str, list[Any]]]
+    source: str,
+    entries: list[tuple[Any, Any]] | list[tuple[str | bytes, list[tuple[Any, Any]]]],
 ) -> list[StreamMessage]:
     """Decode XREADGROUP output ((stream, [(id, fields)...]), ...) or a plain
-    list of (id, fields) pairs as returned by XAUTOCLAIM."""
+    list of (id, fields) pairs as returned by XAUTOCLAIM.
+
+    redis-py without ``decode_responses`` returns stream names as bytes while
+    XAUTOCLAIM ids are bytes too, so the two shapes cannot be told apart by
+    id type. Discriminate on structure instead: XREADGROUP entries are
+    (stream, list-of-pairs); XAUTOCLAIM entries are (id, mapping).
+    """
     messages: list[StreamMessage] = []
-    if entries and isinstance(entries[0], tuple) and isinstance(entries[0][0], str):
-        for stream, batch in entries:
-            for msg_id, fields in batch:
-                messages.append(_decode_entry(stream, msg_id, fields))
-        return messages
-    for msg_id, fields in entries:
-        messages.append(_decode_entry(source, msg_id, fields))
+    for entry in entries:
+        if len(entry) != 2:
+            continue  # not a (key, payload) pair at all; nothing to decode
+        head, payload = entry
+        # Nested form: payload is a list of (id, fields) pairs. The flat form
+        # carries a dict/list of fields, never a list of pairs.
+        if (
+            isinstance(payload, list)
+            and payload
+            and isinstance(payload[0], (list, tuple))
+        ):
+            for msg_id, fields in payload:
+                messages.append(_decode_entry(_as_str(head), msg_id, fields))
+            continue
+        messages.append(_decode_entry(source, head, payload))
     return messages
 
 
@@ -292,3 +307,7 @@ def _decode_entry(stream: str, msg_id: Any, fields: Any) -> StreamMessage:
         fields=decoded,
         attempts=attempts,
     )
+
+
+def _as_str(value: Any) -> str:
+    return value.decode() if isinstance(value, bytes) else str(value)

@@ -2,6 +2,26 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-14 — Day 16 (CI fix: bytes stream-name decode bug)
+
+Status: implemented locally; CI on the new commit pending observation
+
+- CI on 1d17a1c FAILED in the new integration step (real Postgres + Redis);
+  lint and unit were green. Root cause: `StreamConsumer._decode` told the two
+  reply shapes apart with `isinstance(entries[0][0], str)`, but redis-py
+  without `decode_responses` returns XREADGROUP stream names as BYTES — so
+  every real batch was misparsed as flat XAUTOCLAIM output. The unit fakes
+  returned str keys and hid the bug; the integration tests caught it, which
+  is exactly what they are for.
+- Fix: shape detection is now structural (XREADGROUP payload is a list of
+  (id, fields) pairs; XAUTOCLAIM payload is a field mapping), type-agnostic,
+  with a `_as_str` helper for bytes stream names. New `BytesReplyRedis` fake
+  in tests/unit/test_streaming.py reproduces real redis-py byte replies;
+  regression test asserts the batch decodes correctly and acks normally.
+- Tests: 231 unit passing (1 new). Lint, format, strict mypy green locally.
+  CI on this commit is pending; once green, proceed to step 19 (incident
+  grouping + bounded LLM summaries).
+
 ## 2026-12-14 — Day 16 (increment 18: shared runner, outbox relay in loops, integration failure tests)
 
 Status: implemented locally; CI on the new commit pending observation
