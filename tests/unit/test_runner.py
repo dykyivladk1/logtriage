@@ -238,6 +238,38 @@ async def test_graceful_stop_drains_outbox_after_inflight_batch(
 
 
 @pytest.mark.unit
+async def test_loop_creates_consumer_group_before_reading(sessionmaker: Any) -> None:
+    """run_worker_loop must ensure the group exists: real Redis answers NOGROUP
+    to XREADGROUP/XAUTOCLAIM on a missing group, which unit fakes do not
+    simulate. The loop creates it even when the caller never called
+    ensure_group (regression for the CI integration failure)."""
+    client = FakeRedis()
+    await seed(client, [9])
+    consumer = make_consumer(client, name="c1")
+    assert ("logs.raw", "parser-workers") not in client.groups
+
+    stop = asyncio.Event()
+
+    async def handler(batch: list[StreamMessage]) -> None:
+        async with sessionmaker() as session, session.begin():
+            await parser_worker.persist_batch(session, new_template_miner(), batch)
+        stop.set()
+
+    processed = await run_worker_loop(
+        consumer,
+        "logs.raw",
+        handler,
+        sessionmaker,
+        client,
+        stop,
+        consumer_name="test-loop",
+    )
+    assert ("logs.raw", "parser-workers") in client.groups
+    assert processed == 1
+    assert client.pending_count("logs.raw") == 0
+
+
+@pytest.mark.unit
 async def test_loop_claims_stale_pending_from_dead_consumer(
     sessionmaker: Any,
 ) -> None:

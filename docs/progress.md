@@ -2,6 +2,28 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-14 — Day 16 (CI fix: outbox None payloads + missing consumer group)
+
+Status: implemented locally; CI on the new commit pending observation
+
+- CI run 49318263629 (commit aed7020) FAILED again, again only in the real
+  Postgres/Redis integration step — exactly the class of bug unit fakes hide:
+  - Root cause 1: parser outbox payloads carry `trace_context=None` when the
+    upstream message has no trace context. redis-py's XADD rejects None field
+    values, so `OutboxRelay.relay_once` raised DataError on every relayed
+    batch in CI; the in-memory FakeStreamClient accepted None silently.
+    Fix: the relay coerces None payload values to "" before XADD. The unit
+    FakeStreamClient now mirrors redis-py by rejecting None, plus a
+    regression test asserting the coercion.
+  - Root cause 2: `run_worker_loop` never ensured the consumer group existed.
+    Real Redis answers NOGROUP to XREADGROUP/XAUTOCLAIM on a missing group;
+    the graceful-shutdown integration test calls run_worker_loop without a
+    prior ensure_group. Fix: the loop calls `ensure_group(stream)`
+    idempotently before reading, with a unit regression test on FakeRedis.
+- Tests: 233 unit passing (2 new). Lint, format, strict mypy green locally.
+- CI on this commit is pending, not claimed passed. Next: step 19 (incident
+  grouping + bounded LLM summaries) once CI is green.
+
 ## 2026-12-14 — Day 16 (CI fix: bytes stream-name decode bug)
 
 Status: implemented locally; CI on the new commit pending observation

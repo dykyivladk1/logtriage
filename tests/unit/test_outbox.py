@@ -21,6 +21,11 @@ class FakeStreamClient:
         self.written: dict[str, list[dict[str, str]]] = {}
 
     async def xadd(self, stream: str, fields: dict[str, str]) -> None:
+        # Mirror redis-py: XADD rejects None field values, so a payload the
+        # relay passes through with a None value must fail loudly here.
+        for key, value in fields.items():
+            if value is None:
+                raise ValueError(f"XADD rejects None value for field {key!r}")
         self.written.setdefault(stream, []).append(fields)
 
 
@@ -111,6 +116,28 @@ async def test_enqueue_without_commit_publishes_nothing(
     relay = OutboxRelay(sessionmaker, client)
     assert await relay.relay_once() == 0
     assert "logs.parsed" not in client.written
+
+
+@pytest.mark.unit
+async def test_relay_coerces_none_payload_fields(
+    sessionmaker: async_sessionmaker, client: FakeStreamClient
+) -> None:
+    """A payload field the worker left unset (trace_context=None) must reach
+    the stream as an empty string: redis-py XADD rejects None values, so the
+    relay normalises them instead of failing the whole batch."""
+    async with sessionmaker() as session:
+        await enqueue_outbox(
+            session,
+            "logs.parsed",
+            [{"event_id": "a" * 64, "trace_context": None}],
+        )
+        await session.commit()
+
+    relay = OutboxRelay(sessionmaker, client)
+    assert await relay.relay_once() == 1
+    assert client.written["logs.parsed"] == [
+        {"event_id": "a" * 64, "trace_context": ""}
+    ]
 
 
 @pytest.mark.unit

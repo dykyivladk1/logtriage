@@ -66,8 +66,12 @@ class OutboxRelay:
 
             # Publish first, mark second: a crash between the two replays the
             # row (idempotent downstream), the reverse would lose it.
+            # XADD rejects None values, so a payload field the upstream worker
+            # left unset (e.g. trace_context) serialises as an empty string.
             for row in rows:
-                payload = {str(k): v for k, v in dict(row.payload).items()}
+                payload = {
+                    str(k): "" if v is None else v for k, v in dict(row.payload).items()
+                }
                 await self._client.xadd(row.stream, payload)
             await session.execute(
                 update(Outbox)

@@ -72,6 +72,9 @@ async def run_worker_loop(
     successfully processed batches, mostly for tests and metrics.
     """
     relay = OutboxRelay(sessionmaker, client)
+    # The group must exist before the first XREADGROUP/XAUTOCLAIM: real Redis
+    # answers NOGROUP otherwise (in-memory fakes hide this in unit tests).
+    await consumer.ensure_group(stream)
     consecutive_failures = 0
     loops = 0
     processed = 0
