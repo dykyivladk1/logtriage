@@ -2,6 +2,46 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-14 — Day 16 (increment 18: shared runner, outbox relay in loops, integration failure tests)
+
+Status: implemented locally; CI on the new commit pending observation
+
+- CI confirmed green on commit 01263ca (lint, unit, replay-acceptance,
+  Postgres 16 migration validation), closing increments 15/16/17.
+- Plan step 18 (graceful shutdown, batching, backpressure + integration
+  failure tests). Ingest backpressure (429 + Retry-After), batching (batch_size
+  in ConsumerConfig, 100/read) and worker backoff already existed; the gaps
+  were the loop shape and the failure tests:
+  - `logtriage_common/runner.py` `run_worker_loop`: one shutdown-aware loop
+    shared by parser and classifier workers — read up to batch_size, ack after
+    the handler's commit, drain the transactional outbox after every batch
+    (previously outbox rows were written but nothing in the run loops relayed
+    them — production streams would have stayed empty), periodic XAUTOCLAIM
+    recovery pass, bounded backoff between failed batches, and on SIGTERM:
+    finish the in-flight batch, ack it, drain the outbox with a pass cap so a
+    dead Redis cannot hang shutdown. Both workers were rewired onto it; their
+    `run_worker` now only builds the consumer, signal handlers and handler.
+  - `tests/integration/test_worker_failures.py` (CI-only, skipped locally via
+    `LOGTRIAGE_INTEGRATION=1` gate; skips itself if Postgres/Redis are
+    unreachable): worker crash mid-run (pending messages claimed by a
+    replacement consumer, full row count, nothing left pending, outbox relay
+    publishes exactly one entry per event), Postgres interruption (failed
+    batch stays pending without ack/DLQ, is claimed after recovery, commits
+    exactly once), graceful shutdown (run_worker_loop with stop raised
+    mid-flight: batch finished, acked, outbox drained to logs.classified,
+    nothing stranded in Postgres).
+  - `tests/unit/test_runner.py` (4 tests, FakeRedis + sqlite): process/ack/
+    relay, transient failure retried via claim then recovered, graceful stop
+    drains outbox after the in-flight batch, stale pending from a dead
+    consumer claimed and processed.
+  - CI: Redis 7 service + integration test step added; `asyncpg` added to dev
+    extras for the async driver; classifier_worker added to mypy files (one
+    latent strictness issue fixed with a cast, no behavior change).
+- Tests: 230 unit passing (4 new) + 3 CI-gated integration tests. Lint,
+  format, strict mypy green locally. CI on this commit is pending, not
+  claimed passed; step 19 (incident grouping + summaries) next after
+  observing CI.
+
 ## 2026-12-13 — Day 15 (increment 17: poison DLQ, backoff with jitter, redrive)
 
 Status: implemented locally; CI on the new commit pending observation

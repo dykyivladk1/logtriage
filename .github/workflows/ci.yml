@@ -20,6 +20,13 @@ jobs:
         options: >-
           --health-cmd "pg_isready -U logtriage"
           --health-interval 5s --health-timeout 3s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s --health-timeout 3s --health-retries 10
     env:
       LOGTRIAGE_DATABASE_URL: postgresql+psycopg2://logtriage:logtriage@localhost:5432/logtriage
     steps:
@@ -39,6 +46,12 @@ jobs:
           python -m mypy
       - name: Unit tests
         run: python -m pytest
+      - name: Integration failure tests (Postgres + Redis)
+        env:
+          LOGTRIAGE_INTEGRATION: "1"
+          LOGTRIAGE_DATABASE_URL: postgresql+asyncpg://logtriage:logtriage@localhost:5432/logtriage
+          LOGTRIAGE_REDIS_URL: redis://localhost:6379/1
+        run: python -m pytest tests/integration --no-cov -p no:cacheprovider
       - name: Replay simulator acceptance (deterministic injection)
         run: python scripts/replay_acceptance.py
       - name: Validate migrations against Postgres 16

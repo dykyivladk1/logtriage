@@ -28,12 +28,12 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from logtriage_common.db import LlmCache, Outbox, Prediction, Template
+from logtriage_common.runner import run_worker_loop
 from logtriage_common.settings import CommonSettings
 from logtriage_common.streaming import (
     ConsumerConfig,
     StreamConsumer,
     StreamMessage,
-    backoff_delay,
 )
 from ml.cache_budget import cache_key
 from ml.cascade import Cascade, CascadeDecision
@@ -152,7 +152,7 @@ async def classify_batch(
                     template_id,
                     model,
                     str(value["label"]),
-                    float(value["confidence"]),
+                    float(str(value["confidence"])),
                     str(value.get("reason", "")),
                 )
             )
@@ -238,7 +238,7 @@ async def run_worker(
     cascade: Cascade,
     model_version: str,
 ) -> None:
-    """Consume logs.parsed forever; SIGTERM finishes the current batch."""
+    """Consume logs.parsed until SIGTERM/SIGINT, then drain and exit."""
     settings = CommonSettings()
     import redis.asyncio as aioredis
 
@@ -259,27 +259,27 @@ async def run_worker(
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
 
-    consecutive_failures = 0
-    while not stop.is_set():
-        if consecutive_failures:
-            await asyncio.sleep(
-                backoff_delay(min(consecutive_failures, 5)),  # bounded backoff
-            )
-        batch = await consumer.read_batch(PARSED_STREAM)
-        if not batch:
-            consecutive_failures = 0
-            continue
-        try:
-            async with sessionmaker() as session, session.begin():
-                await classify_batch(session, cascade, batch, model_version)
-            await consumer.ack(PARSED_STREAM, batch)
-            consecutive_failures = 0
-        except Exception as exc:  # noqa: BLE001 - retried/claimed/DLQ by consumer
-            consecutive_failures += 1
-            log.warning(
-                "classifier_batch_failed",
-                error=str(exc)[:200],
-                size=len(batch),
-                consecutive_failures=consecutive_failures,
-            )
+    await run_worker_loop(
+        consumer,
+        PARSED_STREAM,
+        make_classifier_handler(sessionmaker, cascade, model_version),
+        sessionmaker,
+        client,
+        stop,
+        consumer_name="classifier-worker",
+    )
     await client.aclose()
+
+
+def make_classifier_handler(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    cascade: Cascade,
+    model_version: str,
+) -> Any:
+    """Batch handler: one transaction; ack-after-commit is the consumer's job."""
+
+    async def handle_batch(messages: list[StreamMessage]) -> None:
+        async with sessionmaker() as session, session.begin():
+            await classify_batch(session, cascade, messages, model_version)
+
+    return handle_batch

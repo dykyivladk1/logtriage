@@ -6,6 +6,10 @@ the outbox relay publishes to the stream, covering the DB-to-Redis boundary
 per ADR 0002). Replayed messages are safe: ON CONFLICT DO NOTHING on event_id,
 template counts only bumped for newly inserted events, and downstream
 consumers dedupe on event_id.
+
+The loop lives in logtriage_common.runner: graceful shutdown (SIGTERM
+finishes the current batch, acks it, drains the outbox), periodic XAUTOCLAIM
+recovery of crashed peers, backoff between failed batches.
 """
 
 import asyncio
@@ -19,12 +23,12 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from logtriage_common.db import Event, Outbox, Template
+from logtriage_common.runner import run_worker_loop
 from logtriage_common.settings import CommonSettings
 from logtriage_common.streaming import (
     ConsumerConfig,
     StreamConsumer,
     StreamMessage,
-    backoff_delay,
 )
 from services.parser_worker.parser import new_template_miner, parse_line
 
@@ -127,8 +131,20 @@ async def persist_batch(
     return parsed_stream_payloads
 
 
+def make_parser_handler(
+    sessionmaker: async_sessionmaker[AsyncSession], miner: Any
+) -> Any:
+    """Batch handler: one transaction, ack-after-commit is the consumer's job."""
+
+    async def handle_batch(messages: list[StreamMessage]) -> None:
+        async with sessionmaker() as session, session.begin():
+            await persist_batch(session, miner, messages)
+
+    return handle_batch
+
+
 async def run_worker(sessionmaker: async_sessionmaker[AsyncSession]) -> None:
-    """Consume logs.raw forever; SIGTERM finishes the current batch, then exits."""
+    """Consume logs.raw until SIGTERM/SIGINT, then drain and exit."""
     settings = CommonSettings()
     import redis.asyncio as aioredis
 
@@ -150,27 +166,13 @@ async def run_worker(sessionmaker: async_sessionmaker[AsyncSession]) -> None:
     for sig in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(sig, stop.set)
 
-    consecutive_failures = 0
-    while not stop.is_set():
-        if consecutive_failures:
-            await asyncio.sleep(
-                backoff_delay(min(consecutive_failures, 5)),  # bounded backoff
-            )
-        batch = await consumer.read_batch(RAW_STREAM)
-        if not batch:
-            consecutive_failures = 0
-            continue
-        try:
-            async with sessionmaker() as session, session.begin():
-                await persist_batch(session, miner, batch)
-            await consumer.ack(RAW_STREAM, batch)
-            consecutive_failures = 0
-        except Exception as exc:  # noqa: BLE001 - retried/claimed/DLQ by consumer
-            consecutive_failures += 1
-            log.warning(
-                "parser_batch_failed",
-                error=str(exc)[:200],
-                size=len(batch),
-                consecutive_failures=consecutive_failures,
-            )
+    await run_worker_loop(
+        consumer,
+        RAW_STREAM,
+        make_parser_handler(sessionmaker, miner),
+        sessionmaker,
+        client,
+        stop,
+        consumer_name="parser-worker",
+    )
     await client.aclose()
