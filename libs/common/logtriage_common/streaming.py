@@ -118,7 +118,12 @@ class StreamConsumer:
                 raise
 
     async def read_batch(self, stream: str) -> list[StreamMessage]:
-        """Read up to batch_size new messages, returning decoded entries."""
+        """Read up to batch_size new messages, returning decoded entries.
+
+        A blocking XREADGROUP that times out can come back as a nil reply
+        (None in redis-py) instead of an empty list, so treat any falsy
+        result as "no messages" rather than iterating it.
+        """
         result = await self._client.xreadgroup(
             self._config.group,
             self._config.consumer,
@@ -126,6 +131,8 @@ class StreamConsumer:
             count=self._config.batch_size,
             block=self._config.block_ms,
         )
+        if not result:
+            return []
         return _decode(stream, result)
 
     async def claim_stale(self, stream: str) -> list[StreamMessage]:

@@ -51,7 +51,7 @@ jobs:
           LOGTRIAGE_INTEGRATION: "1"
           LOGTRIAGE_DATABASE_URL: postgresql+asyncpg://logtriage:logtriage@localhost:5432/logtriage
           LOGTRIAGE_REDIS_URL: redis://localhost:6379/1
-        run: python -m pytest tests/integration --no-cov -p no:cacheprovider
+        run: python -m pytest tests/integration --no-cov -p no:cacheprovider -vv --tb=long -ra
       - name: Replay simulator acceptance (deterministic injection)
         run: python scripts/replay_acceptance.py
       - name: Validate migrations against Postgres 16

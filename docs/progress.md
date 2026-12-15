@@ -2,6 +2,27 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-15 — Day 17 (CI fix: nil XREADGROUP reply handling + diagnosability)
+
+Status: implemented locally; CI on the new commit pending observation
+
+- CI run 49348499615 (commit 29bc2a4) FAILED again, still only in the real
+  Postgres/Redis integration step (lint + unit green); the run summary does
+  not expose the failing assertion. Attacked the strongest real-redis-py
+  divergence findable by inspection:
+  - Blocking XREADGROUP timeouts come back as a nil reply (`None`) in
+    redis-py, but every fake returned a list, so `read_batch` would crash
+    iterating it. Fix: treat any falsy reply as "no messages" in
+    `StreamConsumer.read_batch`; new unit regression test with a
+    `NilReplyRedis` fake that returns None once, then the real batch.
+  - CI integration step now runs with `-vv --tb=long -ra` so any remaining
+    failure is diagnosable from the run log instead of being invisible.
+- Tests: 234 unit passing (1 new). Lint, format, strict mypy green locally.
+  CI on this commit is pending, not claimed passed. If the integration step
+  still fails, the verbose output should give the exact assertion; if green,
+  proceed to step 19 (incident grouping + bounded LLM summaries).
+
+
 ## 2026-12-14 — Day 16 (CI fix: outbox None payloads + missing consumer group)
 
 Status: implemented locally; CI on the new commit pending observation

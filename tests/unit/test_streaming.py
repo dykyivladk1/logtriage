@@ -304,6 +304,50 @@ async def test_decode_handles_bytes_stream_names_like_real_redis() -> None:
     assert client.pending_count("logs.raw") == 0  # acked normally
 
 
+class NilReplyRedis(FakeRedis):
+    """FakeRedis variant whose blocking XREADGROUP times out: real redis-py
+    returns a nil reply (None) in that case, not an empty list."""
+
+    def __init__(self) -> None:
+        self.nil_replies_left = 1
+        super().__init__()
+
+    async def xreadgroup(  # type: ignore[override]
+        self,
+        group: str,
+        consumer: str,
+        streams: dict[str, str],
+        count: int = 10,
+        block: int = 0,
+    ) -> Any:
+        if self.nil_replies_left > 0:
+            self.nil_replies_left -= 1
+            return None  # nil reply from a timed-out blocking read
+        return await super().xreadgroup(group, consumer, streams, count, block)
+
+
+@pytest.mark.unit
+async def test_read_batch_tolerates_nil_reply_from_blocking_read() -> None:
+    """A timed-out blocking XREADGROUP returns None (nil reply) in real
+    redis-py; read_batch must treat it as "no messages", not crash iterating
+    it. Regression for a class of bug only the real-service CI step can hit."""
+    client = NilReplyRedis()
+    await client.xadd("logs.raw", {"event_id": "n1"})
+    consumer = make_consumer(client)
+    await consumer.ensure_group("logs.raw")
+
+    processed: list[StreamMessage] = []
+
+    async def handler(batch: list[StreamMessage]) -> None:
+        processed.extend(batch)
+
+    # First read times out (nil), the next returns the message normally.
+    await consumer.process("logs.raw", handler)
+    await consumer.process("logs.raw", handler)
+    assert [m.fields["event_id"] for m in processed] == ["n1"]
+    assert client.pending_count("logs.raw") == 0
+
+
 @pytest.mark.unit
 async def test_read_failure_propagates_so_caller_backs_off() -> None:
     client = FakeRedis()
