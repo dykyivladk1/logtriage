@@ -46,12 +46,27 @@ jobs:
           python -m mypy
       - name: Unit tests
         run: python -m pytest
-      - name: Integration failure tests (Postgres + Redis)
+      - name: Integration test 1/3 - worker crash (Postgres + Redis)
         env:
           LOGTRIAGE_INTEGRATION: "1"
           LOGTRIAGE_DATABASE_URL: postgresql+asyncpg://logtriage:logtriage@localhost:5432/logtriage
           LOGTRIAGE_REDIS_URL: redis://localhost:6379/1
-        run: python -m pytest tests/integration --no-cov -p no:cacheprovider -vv --tb=long -ra
+        # One step per test: the failed step name in the run summary then
+        # identifies the failing case directly (run logs are not always
+        # retrievable from the supervisor's CI view).
+        run: python -m pytest tests/integration/test_worker_failures.py::test_worker_crash_loses_nothing --no-cov -p no:cacheprovider -vv --tb=long -ra
+      - name: Integration test 2/3 - Postgres outage (Postgres + Redis)
+        env:
+          LOGTRIAGE_INTEGRATION: "1"
+          LOGTRIAGE_DATABASE_URL: postgresql+asyncpg://logtriage:logtriage@localhost:5432/logtriage
+          LOGTRIAGE_REDIS_URL: redis://localhost:6379/1
+        run: python -m pytest tests/integration/test_worker_failures.py::test_postgres_down_then_recovered --no-cov -p no:cacheprovider -vv --tb=long -ra
+      - name: Integration test 3/3 - graceful shutdown (Postgres + Redis)
+        env:
+          LOGTRIAGE_INTEGRATION: "1"
+          LOGTRIAGE_DATABASE_URL: postgresql+asyncpg://logtriage:logtriage@localhost:5432/logtriage
+          LOGTRIAGE_REDIS_URL: redis://localhost:6379/1
+        run: python -m pytest tests/integration/test_worker_failures.py -k graceful --no-cov -p no:cacheprovider -vv --tb=long -ra
       - name: Replay simulator acceptance (deterministic injection)
         run: python scripts/replay_acceptance.py
       - name: Validate migrations against Postgres 16

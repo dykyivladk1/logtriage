@@ -2,6 +2,24 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-15 — Day 17 (CI diagnosability: one integration test per CI step)
+
+Status: implemented locally; CI on the new commit pending observation
+
+- CI run 49579617241 (commit eb8221d) FAILED again, still only in the
+  combined "Integration failure tests" step; the run summary does not expose
+  the failing assertion or which of the three failure tests broke, and unit
+  (234 passing), lint, format and strict mypy are all green locally.
+- Change: the integration step is now split into one CI step per test
+  (worker crash / Postgres outage / graceful shutdown). The failed step name
+  in the next run summary then identifies the failing case directly, which
+  is the only diagnosability lever available when run logs cannot be read
+  from the supervisor's CI view. No source or test behavior changed, so no
+  fix is claimed yet.
+- Next: observe CI on this commit; fix the identified real-service
+  divergence (with a unit regression fake) before starting step 19
+  (incident grouping + bounded LLM summaries).
+
 ## 2026-12-15 — Day 17 (CI fix: nil XREADGROUP reply handling + diagnosability)
 
 Status: implemented locally; CI on the new commit pending observation
