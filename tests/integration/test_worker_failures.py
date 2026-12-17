@@ -213,6 +213,19 @@ async def test_postgres_down_then_recovered(
 # --- graceful shutdown drain -------------------------------------------------
 
 
+def _decode_xrange_entry(fields: Any) -> dict[str, str]:
+    """redis-py returns XRANGE field sets as a list of (key, value) pairs;
+    in-memory fakes returned dicts. Accept both so the assertion matches the
+    real reply shape, not the fake's convenience."""
+    items = fields.items() if isinstance(fields, dict) else fields
+    return {
+        (k.decode() if isinstance(k, bytes) else k): (
+            v.decode() if isinstance(v, bytes) else v
+        )
+        for k, v in items
+    }
+
+
 class StubStage1:
     def __init__(self, label: str, confidence: float) -> None:
         self.label = label
@@ -313,10 +326,11 @@ async def test_graceful_shutdown_drains_outbox(
     pending = await redis_client.xpending("logs.parsed", "classifier-workers")
     assert pending["pending"] == 0
 
-    # Shutdown drain published the prediction payload downstream.
+    # Shutdown drain published the prediction payload downstream (fields come
+    # back as (key, value) pairs on real redis-py; decoded by the helper).
     entries = await redis_client.xrange("logs.classified")
     assert len(entries) == 1
-    fields = {k.decode(): v.decode() for k, v in entries[0][1].items()}
+    fields = _decode_xrange_entry(entries[0][1])
     assert fields["event_id"] == event_fields(1)["event_id"]
     assert fields["stage"] == "baseline"
 

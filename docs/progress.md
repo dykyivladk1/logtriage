@@ -2,6 +2,27 @@
 
 Dates and statuses are real; this file is the work queue record, not a report.
 
+## 2026-12-17 — Day 19 (CI fix: XRANGE reply shape in the graceful-shutdown test)
+
+Status: implemented locally; CI on the new commit pending observation
+
+- CI run 49591437826 FAILED in exactly one split step: "Integration test
+  3/3 - graceful shutdown". The other two real-service tests (worker crash,
+  Postgres outage) passed, so connectivity and the runner loop are fine.
+- Root cause: the graceful-shutdown test read the `logs.classified` XRANGE
+  entry as `entries[0][1].items()`, i.e. as a dict — but real redis-py
+  returns stream field sets as a LIST of (key, value) pairs, so `.items()`
+  raised AttributeError only against real Redis. The unit FakeRedis returns
+  dicts, which is why 234 unit tests never saw it. (Same
+  fake-vs-real-reply-shape family as the earlier bytes-decode and nil-reply
+  bugs; all caught by the integration tests doing their job.)
+- Fix: a `_decode_xrange_entry` helper in the integration test accepts both
+  shapes (dict or pair list) and decodes bytes keys/values. Test-only change;
+  no production code behavior modified.
+- Tests: 234 unit passing, lint, format, strict mypy green locally.
+  CI on this commit is pending, not claimed passed. Once green, step 19
+  (incident grouping + bounded LLM summaries) starts.
+
 ## 2026-12-15 — Day 17 (CI diagnosability: one integration test per CI step)
 
 Status: implemented locally; CI on the new commit pending observation
